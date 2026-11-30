@@ -65,10 +65,10 @@ async function paymentCount(patientId: string): Promise<number> {
   return res.pagination.total
 }
 
-async function openEntregas(page: import('@playwright/test').Page, id: string, lastName: string) {
+async function openPagos(page: import('@playwright/test').Page, id: string, lastName: string) {
   await page.goto(`/patients/${id}`)
   await expect(page.getByRole('heading', { name: new RegExp(lastName), level: 1 })).toBeVisible()
-  await page.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Entregas' }).click()
+  await page.getByRole('navigation', { name: 'Tabs' }).getByRole('button', { name: 'Pagos' }).click()
 }
 
 // ============================================================================
@@ -82,7 +82,7 @@ test.describe('Task #571 GUARD 4: a budget that closes while the form is open', 
     const id = await createPatient(lastName)
     const budget = await createBudget(id, 'APPROVED', 2500)
 
-    await openEntregas(page, id, lastName)
+    await openPagos(page, id, lastName)
     await page.getByRole('button', { name: /nueva entrega/i }).click()
     const dialog = page.getByRole('dialog')
     const select = dialog.locator('#payment-budget')
@@ -135,7 +135,7 @@ test.describe('Task #571 GUARD 4: a budget that closes while the form is open', 
 
     // Nothing was written: neither a reserved entrega nor a general one.
     expect.soft(await paymentCount(id)).toBe(0)
-    await expect.soft(page.getByText('No hay entregas registradas')).toBeVisible()
+    await expect.soft(page.getByText('No hay pagos registrados')).toBeVisible()
   })
 
   test('a patient with no budget at all explains THAT absence instead', async ({
@@ -144,7 +144,7 @@ test.describe('Task #571 GUARD 4: a budget that closes while the form is open', 
     const lastName = `SinPresu${Date.now()}`
     const id = await createPatient(lastName)
 
-    await openEntregas(page, id, lastName)
+    await openPagos(page, id, lastName)
     await page.getByRole('button', { name: /nueva entrega/i }).click()
     const dialog = page.getByRole('dialog')
 
@@ -171,7 +171,7 @@ test.describe('Task #571: the held-advances block (statement)', () => {
       budgetId: budget.id,
     })
 
-    await openEntregas(page, id, lastName)
+    await openPagos(page, id, lastName)
 
     const block = page.getByTestId('statement-held-advances')
     await expect(block).toBeVisible()
@@ -212,7 +212,7 @@ test.describe('Task #571: the picker option label', () => {
     const id = await createPatient(lastName)
     const budget = await createBudget(id, 'APPROVED', 1750)
 
-    await openEntregas(page, id, lastName)
+    await openPagos(page, id, lastName)
     await page.getByRole('button', { name: /nueva entrega/i }).click()
     const dialog = page.getByRole('dialog')
     const option = dialog.locator('#payment-budget option').nth(1)

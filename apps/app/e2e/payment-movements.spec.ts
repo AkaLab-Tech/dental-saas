@@ -52,7 +52,7 @@ test.describe('Payment Movements tab (#453)', () => {
     const tabs = page.getByRole('navigation', { name: 'Tabs' })
 
     // --- Record a payment (Entregas tab) ---
-    await tabs.getByRole('button', { name: 'Entregas' }).click()
+    await tabs.getByRole('button', { name: 'Pagos' }).click()
     await page.getByRole('button', { name: /nueva entrega/i }).click()
 
     const paymentDialog = page.getByRole('dialog')

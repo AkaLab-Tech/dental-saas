@@ -1153,7 +1153,7 @@
   },
   "payments": {
     "title": "Payments",
-    "subtitle": "Advances on account of future treatments",
+    "subtitle": "Everything the patient paid, at a visit or handed over on its own",
     "newPayment": "New Payment",
     "noPayments": "No payments registered",
     "totalDebt": "Total debt",
@@ -1180,6 +1180,21 @@
     "reverseConsultationPayment": "Reverse consultation payment",
     "reverseConsultationConfirm": "Reverse the payment recorded on this appointment? The patient balance will be recalculated.",
     "cancelWithRecordedPayment": "This appointment has a recorded payment of {{amount}}. Cancelling it will leave that amount as credit in the patient's favor, visible in Payments.",
+    "origin": {
+      "appointment": "Taken at the appointment of {{date}}",
+      "convertedFromCancelled": "Taken at the appointment of {{date}}, which was cancelled",
+      "standalone": "Handed over on its own, {{date}}"
+    },
+    "reconciliation": {
+      "title": "Totals of the patient's record (not the sum of the rows below)",
+      "charged": "Total charged",
+      "paid": "Total paid",
+      "differenceUnpaid": "Difference: still unpaid",
+      "differenceOverpaid": "Difference: overpaid",
+      "differenceEven": "Difference",
+      "disclaimer": "Gross difference between the two totals. It does not replace the debt or the credit above, which are computed separately."
+    },
+    "truncated": "Showing {{shown}} of {{total}} payments. The totals above cover all {{total}}.",
     "statement": {
       "appointmentsDebt": "Debt from performed appointments",
       "remainingBudget": "Remaining budget",

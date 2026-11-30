@@ -46,6 +46,20 @@ export function formatPaymentDate(date: string, appointmentId: string | null, lo
   return appointmentId ? formatShortDate(date, locale) : formatCalendarDay(date, locale)
 }
 
+export type PaymentOrigin = 'appointment' | 'convertedFromCancelled' | 'standalone'
+
+/**
+ * Task #610: where a payment came from. An ADVANCE that still carries an
+ * appointmentId is a chair payment converted when its appointment was
+ * cancelled (the conversion updates the row in place and keeps the id so the
+ * restore path can find it); the only creation endpoint cannot produce that
+ * pair. Deliberately not read from the note, which is user prose.
+ */
+export function paymentOrigin(p: Pick<Payment, 'kind' | 'appointmentId'>): PaymentOrigin {
+  if (p.kind === 'APPOINTMENT') return 'appointment'
+  return p.appointmentId !== null ? 'convertedFromCancelled' : 'standalone'
+}
+
 export interface PatientBalance {
   totalDebt: number
   totalPaid: number
