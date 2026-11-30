@@ -751,6 +751,8 @@ model BudgetItemAppointment {
   role          BudgetItemAppointmentRole @default(SCHEDULED)
   /// Free-form notes registered by the doctor at association / confirmation time
   notes         String?                   @db.Text
+  /// Result of this scheduled work at this visit; null on historical links
+  outcome       BudgetItemStatus?
   /// User id who registered this association
   createdById   String?
 

@@ -403,6 +403,7 @@ export const BudgetItemAppointmentScalarFieldEnum = {
   appointmentId: 'appointmentId',
   role: 'role',
   notes: 'notes',
+  outcome: 'outcome',
   createdById: 'createdById',
   createdAt: 'createdAt'
 } as const
