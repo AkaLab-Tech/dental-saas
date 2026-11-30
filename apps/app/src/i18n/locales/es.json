@@ -1196,7 +1196,7 @@
     },
     "reconciliation": {
       "title": "Totales del registro del paciente (no es la suma de las filas de abajo)",
-      "charged": "Total cobrado en consultas",
+      "charged": "Total cargado",
       "paid": "Total pagado",
       "differenceUnpaid": "Diferencia: falta pagar",
       "differenceOverpaid": "Diferencia: pagado de más",
