@@ -564,7 +564,7 @@
       "appointments": "Citas",
       "budgets": "Presupuestos",
       "labworks": "Laboratorio",
-      "payments": "Entregas",
+      "payments": "Pagos",
       "movements": "Movimientos",
       "images": "Imágenes"
     },
@@ -1161,10 +1161,10 @@
     "chargedAndCovered": "Cobrado + saldo"
   },
   "payments": {
-    "title": "Entregas",
-    "subtitle": "Entregas a cuenta de tratamientos futuros",
+    "title": "Pagos",
+    "subtitle": "Todo lo que el paciente pagó, en una consulta o entregado por separado",
     "newPayment": "Nueva Entrega",
-    "noPayments": "No hay entregas registradas",
+    "noPayments": "No hay pagos registrados",
     "totalDebt": "Total adeudado",
     "totalPaid": "Total pagado",
     "outstanding": "Saldo pendiente",
@@ -1188,7 +1188,22 @@
     "actorBySystem": "por el sistema",
     "reverseConsultationPayment": "Revertir pago de consulta",
     "reverseConsultationConfirm": "¿Revertir el pago registrado en esta consulta? El saldo del paciente se recalculará.",
-    "cancelWithRecordedPayment": "Esta cita tiene un pago registrado de {{amount}}. Al cancelarla, ese importe quedará como saldo a favor del paciente, visible en Entregas.",
+    "cancelWithRecordedPayment": "Esta cita tiene un pago registrado de {{amount}}. Al cancelarla, ese importe quedará como saldo a favor del paciente, visible en Pagos.",
+    "origin": {
+      "appointment": "Cobrado en la consulta del {{date}}",
+      "convertedFromCancelled": "Cobrado en la consulta del {{date}}, que fue cancelada",
+      "standalone": "Entrega por separado, {{date}}"
+    },
+    "reconciliation": {
+      "title": "Totales del registro del paciente (no es la suma de las filas de abajo)",
+      "charged": "Total cobrado en consultas",
+      "paid": "Total pagado",
+      "differenceUnpaid": "Diferencia: falta pagar",
+      "differenceOverpaid": "Diferencia: pagado de más",
+      "differenceEven": "Diferencia",
+      "disclaimer": "Diferencia bruta entre los dos totales. No reemplaza la deuda ni el saldo a favor de arriba, que se calculan por separado."
+    },
+    "truncated": "Se muestran {{shown}} de {{total}} pagos. Los totales de arriba cubren los {{total}}.",
     "statement": {
       "appointmentsDebt": "Deuda por consultas realizadas",
       "remainingBudget": "Presupuesto restante",

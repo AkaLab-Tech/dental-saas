@@ -73,7 +73,7 @@ test.describe('Patient header balance (#526)', () => {
 
     // --- Record an advance payment of 500 (becomes credit) ---
     const tabs = page.getByRole('navigation', { name: 'Tabs' })
-    await tabs.getByRole('button', { name: 'Entregas' }).click()
+    await tabs.getByRole('button', { name: 'Pagos' }).click()
     await page.getByRole('button', { name: /nueva entrega/i }).click()
     const paymentDialog = page.getByRole('dialog')
     await expect(paymentDialog).toBeVisible()

@@ -257,7 +257,7 @@ describe('Task #571: the held block, from the parent-owned statement to the scre
     renderSection(null)
     // With no statement the "Nueva Entrega" button is not offered, so the
     // payments list is what bounds the wait here.
-    await waitFor(() => expect(screen.getByText('No hay entregas registradas')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('No hay pagos registrados')).toBeInTheDocument())
 
     expect(budgetGets()).toHaveLength(0)
     expect(screen.queryByTestId('statement-held-advances')).toBeNull()

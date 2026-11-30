@@ -30,6 +30,7 @@ export function AccountStatement({
   // `heldCents` already subtracted from advancesCredit); recomputing it from
   // the rows here is how the two would drift.
   const heldTotal = statement.advancesHeld
+  const difference = Math.round((statement.totalBilled - statement.totalPaid) * 100) / 100
   const heldRows = (statement.reservedAdvances ?? []).filter((r) => r.open && r.remaining > 0)
 
   return (
@@ -51,6 +52,49 @@ export function AccountStatement({
             {formatCurrency(statement.advancesCredit)}
           </p>
         </div>
+      </div>
+
+      {/* Task #610: both figures are the API's own, from the same statement the
+          record header renders. The difference is gross arithmetic on those two,
+          not a balance: appointmentsDebt / advancesCredit stay the authoritative
+          pair. Never labelled as the sum of the rows below. */}
+      <div
+        data-testid="statement-reconciliation"
+        className="bg-gray-50 border border-gray-200 px-3 py-3 rounded-lg mt-2"
+      >
+        <p className="text-xs text-gray-500 mb-2">{t('payments.reconciliation.title')}</p>
+        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div>
+            <dt className="text-xs text-gray-500">{t('payments.reconciliation.charged')}</dt>
+            <dd data-testid="reconciliation-charged" className="text-base font-bold text-gray-900">
+              {formatCurrency(statement.totalBilled)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">{t('payments.reconciliation.paid')}</dt>
+            <dd data-testid="reconciliation-paid" className="text-base font-bold text-gray-900">
+              {formatCurrency(statement.totalPaid)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">
+              {t(
+                difference > 0
+                  ? 'payments.reconciliation.differenceUnpaid'
+                  : difference < 0
+                    ? 'payments.reconciliation.differenceOverpaid'
+                    : 'payments.reconciliation.differenceEven'
+              )}
+            </dt>
+            <dd
+              data-testid="reconciliation-difference"
+              className="text-base font-bold text-gray-900"
+            >
+              {formatCurrency(Math.abs(difference))}
+            </dd>
+          </div>
+        </dl>
+        <p className="text-xs text-gray-500 mt-2">{t('payments.reconciliation.disclaimer')}</p>
       </div>
 
       {heldTotal !== undefined && heldRows.length > 0 && (

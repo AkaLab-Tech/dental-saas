@@ -52,7 +52,7 @@ test.describe('Advance form: reserve to a budget (#569)', () => {
     await expect(page.getByRole('heading', { name: new RegExp(lastName), level: 1 })).toBeVisible()
     await page
       .getByRole('navigation', { name: 'Tabs' })
-      .getByRole('button', { name: 'Entregas' })
+      .getByRole('button', { name: 'Pagos' })
       .click()
     await page.getByRole('button', { name: /nueva entrega/i }).click()
     const dialog = page.getByRole('dialog')
@@ -84,7 +84,7 @@ test.describe('Advance form: reserve to a budget (#569)', () => {
     await page.goto(`/patients/${id}`)
     await expect(page.getByRole('heading', { name: new RegExp(lastName), level: 1 })).toBeVisible()
     const tabs = page.getByRole('navigation', { name: 'Tabs' })
-    await tabs.getByRole('button', { name: 'Entregas' }).click()
+    await tabs.getByRole('button', { name: 'Pagos' }).click()
 
     // --- left empty: ordinary general advance ---
     await page.getByRole('button', { name: /nueva entrega/i }).click()

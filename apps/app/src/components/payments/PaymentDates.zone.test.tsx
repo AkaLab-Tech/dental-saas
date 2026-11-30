@@ -109,7 +109,10 @@ describe.each([
       pagination: { total: 1, limit: 50, offset: 0 },
     })
     renderEntregas()
-    expect(await screen.findByText(/^28 oct\.? 2026$/)).toBeInTheDocument()
+    // Task #610: the date now sits inside the origin line.
+    expect(
+      await screen.findByText(/^Entrega por separado, 28 oct\.? 2026$/)
+    ).toBeInTheDocument()
   })
 
   it('Movimientos shows a RECEIVED hand-entered payment on the day it was entered (28 oct)', async () => {
@@ -130,8 +133,11 @@ describe('appointment-origin rows stay instants (#651)', () => {
       pagination: { total: 1, limit: 50, offset: 0 },
     })
     renderEntregas()
-    expect(await screen.findByText(/^28 oct\.? 2026$/)).toBeInTheDocument()
-    expect(screen.queryByText(/^29 oct\.? 2026$/)).not.toBeInTheDocument()
+    // Task #610: a converted payment (ADVANCE that kept its appointmentId) says so.
+    expect(
+      await screen.findByText(/^Cobrado en la consulta del 28 oct\.? 2026, que fue cancelada$/)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/29 oct\.? 2026/)).not.toBeInTheDocument()
   })
 
   it('Movimientos: an appointment-origin RECEIVED row at 22:30 Montevideo shows 28 oct, not 29', async () => {

@@ -1162,7 +1162,7 @@
   },
   "payments": {
     "title": "المدفوعات",
-    "subtitle": "دفعات مقدمة لحساب علاجات مستقبلية",
+    "subtitle": "كل ما دفعه المريض، خلال موعد أو كدفعة مستقلة",
     "newPayment": "دفعة جديدة",
     "noPayments": "لا توجد مدفوعات مسجلة",
     "totalDebt": "إجمالي الدين",
@@ -1189,6 +1189,21 @@
     "reverseConsultationPayment": "التراجع عن دفعة الاستشارة",
     "reverseConsultationConfirm": "هل تريد التراجع عن الدفعة المسجلة في هذا الموعد؟ سيتم إعادة حساب رصيد المريض.",
     "cancelWithRecordedPayment": "يحتوي هذا الموعد على دفعة مسجلة بقيمة {{amount}}. عند إلغائه، سيصبح هذا المبلغ رصيدًا لصالح المريض، ويظهر في المدفوعات.",
+    "origin": {
+      "appointment": "تم القبض في موعد {{date}}",
+      "convertedFromCancelled": "تم القبض في موعد {{date}}، وقد أُلغي",
+      "standalone": "دفعة مستقلة، {{date}}"
+    },
+    "reconciliation": {
+      "title": "إجماليات سجل المريض (ليست مجموع الصفوف أدناه)",
+      "charged": "إجمالي المحاسب",
+      "paid": "إجمالي المدفوع",
+      "differenceUnpaid": "الفرق: غير مدفوع",
+      "differenceOverpaid": "الفرق: مدفوع بزيادة",
+      "differenceEven": "الفرق",
+      "disclaimer": "فرق إجمالي بين المبلغين. لا يحل محل الدين أو الرصيد أعلاه، فهما يُحسبان بشكل منفصل."
+    },
+    "truncated": "يتم عرض {{shown}} من {{total}} مدفوعات. الإجماليات أعلاه تشمل الـ {{total}} كلها.",
     "statement": {
       "appointmentsDebt": "دين من المواعيد المنجزة",
       "remainingBudget": "الميزانية المتبقية",

@@ -145,7 +145,7 @@ describe('PaymentSection', () => {
       // Wait for the section to finish loading (title always renders once
       // the statement/payments resolve) before asserting the button's absence.
       await waitFor(() => {
-        expect(screen.getByText('Entregas')).toBeInTheDocument()
+        expect(screen.getByText('Pagos')).toBeInTheDocument()
       })
       expect(screen.queryByText('Nueva Entrega')).not.toBeInTheDocument()
     })
@@ -154,7 +154,7 @@ describe('PaymentSection', () => {
       renderSection({ statement: null })
 
       await waitFor(() => {
-        expect(screen.getByText('Entregas')).toBeInTheDocument()
+        expect(screen.getByText('Pagos')).toBeInTheDocument()
       })
       expect(screen.queryByText('Nueva Entrega')).not.toBeInTheDocument()
       expect(screen.queryByText('Deuda por consultas realizadas')).not.toBeInTheDocument()
@@ -184,70 +184,74 @@ describe('PaymentSection', () => {
       const { container } = renderSection()
 
       expect(container.querySelector('.animate-spin')).toBeInTheDocument()
-      expect(screen.queryByText('Entregas')).not.toBeInTheDocument()
+      expect(screen.queryByText('Pagos')).not.toBeInTheDocument()
 
       resolvePayments(emptyPayments)
 
       await waitFor(() => {
-        expect(screen.getByText('Entregas')).toBeInTheDocument()
+        expect(screen.getByText('Pagos')).toBeInTheDocument()
       })
       expect(container.querySelector('.animate-spin')).not.toBeInTheDocument()
     })
   })
 
-  // Task #374: the Entregas tab is now advances-only. It always shows the
-  // permanent subtitle explaining that framing.
-  describe('subtitle (task #374)', () => {
-    it('renders the advance-framed subtitle beneath the title', async () => {
+  // Task #610 retired the advances-only framing of #374: the tab is the patient's
+  // payment ledger, so the subtitle says everything the patient paid.
+  describe('subtitle (task #610, replaces #374)', () => {
+    it('renders the ledger subtitle beneath the title, and not the advances-only one', async () => {
       renderSection()
 
       await waitFor(() => {
-        expect(screen.getByText('Entregas a cuenta de tratamientos futuros')).toBeInTheDocument()
+        expect(
+          screen.getByText('Todo lo que el paciente pagó, en una consulta o entregado por separado')
+        ).toBeInTheDocument()
       })
+      expect(screen.queryByText('Entregas a cuenta de tratamientos futuros')).not.toBeInTheDocument()
     })
   })
 
-  // Task #374: the Entregas tab only lists ADVANCE-kind payments. Filtering
-  // is enforced server-side via the `kind` query param (the component itself
-  // performs no client-side re-filtering of whatever the API returns), so
-  // the request-shape assertion below is the load-bearing one; see the
-  // "coverage gaps" note in the tester report about the absence of a
-  // defense-in-depth client filter.
-  describe('advances-only filtering (task #374)', () => {
-    it('requests only ADVANCE-kind payments from the API', async () => {
+  // Task #374 made this tab advances-only by sending `kind: 'ADVANCE'`. Task
+  // #610 deliberately undid that: a chair payment is money the patient paid, and
+  // a ledger that hid it could never reconcile against totalPaid, which counts
+  // both kinds. The assertions below are the #374 ones, inverted. What #374
+  // established still holds: filtering is decided by the request (server-side),
+  // and the component performs no client-side re-filtering of what the API
+  // returns, so the request-shape assertion stays load-bearing and is always
+  // paired with a rendered row.
+  describe('all payment kinds (task #610, inverts #374)', () => {
+    it('requests payments with no kind filter, reversed ones included', async () => {
       renderSection()
 
       await waitFor(() => {
-        expect(getPatientPaymentsMock).toHaveBeenCalledWith('patient-1', { limit: 50, kind: 'ADVANCE', includeReversed: true })
+        expect(getPatientPaymentsMock).toHaveBeenCalledWith('patient-1', { limit: 50, includeReversed: true })
       })
+      expect(getPatientPaymentsMock.mock.calls[0][1]).not.toHaveProperty('kind')
     })
 
-    it('re-requests ADVANCE-kind payments on every refresh (refreshKey bump)', async () => {
+    it('re-requests with no kind filter on every refresh (refreshKey bump)', async () => {
       const { rerender } = renderSection({ refreshKey: 0 })
       await waitFor(() => expect(getPatientPaymentsMock).toHaveBeenCalledTimes(1))
 
       rerender(<PaymentSection patientId="patient-1" statement={makeStatement()} refreshKey={1} />)
 
       await waitFor(() => expect(getPatientPaymentsMock).toHaveBeenCalledTimes(2))
-      expect(getPatientPaymentsMock).toHaveBeenLastCalledWith('patient-1', { limit: 50, kind: 'ADVANCE', includeReversed: true })
+      expect(getPatientPaymentsMock).toHaveBeenLastCalledWith('patient-1', { limit: 50, includeReversed: true })
     })
 
-    it('renders the ADVANCE-kind payments returned by the (already-filtered) API response, with no "Pago en consulta" note anywhere', async () => {
+    it('renders an appointment-linked payment returned by the API, with its own note', async () => {
       getPatientPaymentsMock.mockResolvedValue({
         data: [
-          makePayment({ id: 'adv-1', amount: 40, note: 'Anticipo', kind: 'ADVANCE', appointmentId: null }),
-          makePayment({ id: 'adv-2', amount: 50, note: null, kind: 'ADVANCE', appointmentId: null }),
+          makePayment({ id: 'chair-1', amount: 40, note: 'Pago en consulta', kind: 'APPOINTMENT', appointmentId: 'appt-1' }),
+          makePayment({ id: 'adv-2', amount: 50, note: 'Anticipo', kind: 'ADVANCE', appointmentId: null }),
         ],
         pagination: { total: 2, limit: 50, offset: 0 },
       })
 
       renderSection()
 
-      await screen.findByText('Anticipo')
-      // The backend labels appointment-linked payments "Pago en consulta"
-      // (apps/api/src/services/appointment.service.ts); that string must
-      // never surface in the Entregas tab now that it is advances-only.
-      expect(screen.queryByText('Pago en consulta')).not.toBeInTheDocument()
+      expect(await screen.findByText('Pago en consulta')).toBeInTheDocument()
+      expect(screen.getByText('Anticipo')).toBeInTheDocument()
+      expect(screen.getAllByTestId('payment-row')).toHaveLength(2)
     })
   })
 
@@ -440,7 +444,7 @@ describe('PaymentSection', () => {
       // re-fetched. The statement is re-fetched by the parent page in
       // response to onPaymentsChange (see PatientDetailPage.test.tsx).
       expect(getPatientPaymentsMock).toHaveBeenCalledTimes(2)
-      expect(getPatientPaymentsMock).toHaveBeenLastCalledWith('patient-1', { limit: 50, kind: 'ADVANCE', includeReversed: true })
+      expect(getPatientPaymentsMock).toHaveBeenLastCalledWith('patient-1', { limit: 50, includeReversed: true })
     })
 
     it('does not fire onPaymentsChange when createPayment rejects', async () => {
@@ -582,7 +586,7 @@ describe('PaymentSection', () => {
       renderSection()
 
       await waitFor(() => {
-        expect(screen.getByText('No hay entregas registradas')).toBeInTheDocument()
+        expect(screen.getByText('No hay pagos registrados')).toBeInTheDocument()
       })
       expect(document.querySelector('.grid-cols-1.sm\\:grid-cols-2.lg\\:grid-cols-3')).not.toBeInTheDocument()
     })

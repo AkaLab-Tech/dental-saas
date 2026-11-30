@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Trash2, Loader2, DollarSign, AlertCircle, PanelLeftClose } from 'lucide-react'
 import { Permission } from '@dental/shared'
@@ -11,6 +11,7 @@ import {
   getPaymentApiErrorMessage,
   deletePayment,
   formatPaymentDate,
+  paymentOrigin,
   type Payment,
   type AccountStatement as AccountStatementData,
   type CreatePaymentData,
@@ -49,7 +50,16 @@ export function PaymentSection({
   const { can } = usePermissions()
   const currency = useAuthStore((s) => s.user?.tenant?.currency) || 'USD'
 
-  const [payments, setPayments] = useState<Payment[]>([])
+  // Task #610: carries its own patientId for the same reason budgetNames does
+  // below: this tab is only CSS-hidden on a record switch, so a list fetched for
+  // the previous patient must never render under this one.
+  const [ledger, setLedger] = useState<{
+    patientId: string
+    rows: Payment[]
+    total: number
+  } | null>(null)
+  const currentPatientId = useRef(patientId)
+  currentPatientId.current = patientId
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
@@ -74,10 +84,17 @@ export function PaymentSection({
     try {
       const paymentsData = await getPatientPayments(patientId, {
         limit: 50,
-        kind: 'ADVANCE',
         includeReversed: true,
       })
-      setPayments(paymentsData.data)
+      // A response for a patient we have since left must not overwrite the
+      // current one's list.
+      if (currentPatientId.current === patientId) {
+        setLedger({
+          patientId,
+          rows: paymentsData.data,
+          total: paymentsData.pagination.total,
+        })
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error loading payments')
     } finally {
@@ -166,7 +183,10 @@ export function PaymentSection({
     }
   }
 
-  if (isLoading) {
+  const payments = ledger?.patientId === patientId ? ledger.rows : []
+  const totalPayments = ledger?.patientId === patientId ? ledger.total : 0
+
+  if (isLoading || (ledger?.patientId !== patientId && !error)) {
     return (
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
         <div className="flex items-center justify-center py-8">
@@ -223,6 +243,16 @@ export function PaymentSection({
         />
       )}
 
+      {/* Task #610: the list is capped; say so beside the server-computed totals. */}
+      {totalPayments > payments.length && (
+        <p
+          data-testid="payments-truncated"
+          className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 mb-3"
+        >
+          {t('payments.truncated', { shown: payments.length, total: totalPayments })}
+        </p>
+      )}
+
       {/* Payments List */}
       {payments.length === 0 ? (
         <div className="text-center py-6 text-gray-500">
@@ -234,6 +264,7 @@ export function PaymentSection({
           {payments.map((payment) => (
             <div
               key={payment.id}
+              data-testid="payment-row"
               // Task #392: a reversed payment stays in the list, greyed and
               // labelled, instead of disappearing. It contributes nothing to
               // any balance — the API's balance queries still exclude it — so
@@ -271,7 +302,9 @@ export function PaymentSection({
                     </p>
                   )}
                   <p className="text-xs text-gray-500">
-                    {formatPaymentDate(payment.date, payment.appointmentId, i18n.language)}
+                    {t(`payments.origin.${paymentOrigin(payment)}`, {
+                      date: formatPaymentDate(payment.date, payment.appointmentId, i18n.language),
+                    })}
                   </p>
                   {payment.note && (
                     <p className="text-xs text-gray-400 truncate">{payment.note}</p>

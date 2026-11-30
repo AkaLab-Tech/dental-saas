@@ -265,7 +265,7 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     await expect(header).not.toContainText(money(2500))
     await expect(header).not.toContainText(money(4500))
 
-    await tabs(page).getByRole('button', { name: 'Entregas' }).click()
+    await tabs(page).getByRole('button', { name: 'Pagos' }).click()
     const statement = page
       .locator('div')
       .filter({ hasText: /^Deuda por consultas realizadas/ })

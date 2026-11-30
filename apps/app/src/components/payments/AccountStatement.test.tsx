@@ -45,6 +45,22 @@ function valueFor(label: string): string | null | undefined {
   return card.querySelectorAll('p')[1]?.textContent
 }
 
+// Task #610: the reconciliation block deliberately prints totalBilled, totalPaid
+// and their difference, which can equal figures the guards below forbid
+// elsewhere (e.g. a fixture whose totalPaid is the advancesTotal it asserts is
+// never shown, or whose difference is the 20000 "sum of rows"). Those guards are
+// about the credit / held / projection area, so they read everything EXCEPT the
+// block that owns those three figures; the block has its own tests further down.
+function textOutsideReconciliation(container: HTMLElement): string {
+  const clone = container.cloneNode(true) as HTMLElement
+  const blocks = clone.querySelectorAll('[data-testid="statement-reconciliation"]')
+  // Vacuity control: if the block ever stops rendering, the scoping below would
+  // silently be a no-op and these guards would mean something else.
+  expect(blocks).toHaveLength(1)
+  blocks.forEach((b) => b.remove())
+  return clone.textContent ?? ''
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -185,7 +201,7 @@ describe('AccountStatement', () => {
         })
       )
 
-      const rendered = container.textContent ?? ''
+      const rendered = textOutsideReconciliation(container)
 
       // The correct figure (advancesCredit) renders — fails loudly if the
       // two numbers were ever swapped instead of the hint being removed.
@@ -303,7 +319,7 @@ describe('AccountStatement', () => {
         formatCurrency(17000, 'USD')
       )
       // A total re-derived by summing reservedAdvances would read 20000.
-      expect(container.textContent ?? '').not.toContain(formatCurrency(20000, 'USD'))
+      expect(textOutsideReconciliation(container)).not.toContain(formatCurrency(20000, 'USD'))
     })
 
     it('lists only the budgets that actually hold money: one row, the open one', () => {
@@ -349,7 +365,7 @@ describe('AccountStatement', () => {
 
     it('the held total is not folded into any other figure on the statement', () => {
       const { container } = renderHeld(mixed)
-      const rendered = container.textContent ?? ''
+      const rendered = textOutsideReconciliation(container)
 
       // Each figure stands on its own: credit 3000 and held 17000, never their
       // sum (20000) nor a "paid minus held" style aggregate (28000).
@@ -357,6 +373,55 @@ describe('AccountStatement', () => {
       expect(rendered).toContain(formatCurrency(17000, 'USD'))
       expect(rendered).not.toContain(formatCurrency(20000, 'USD'))
       expect(rendered).not.toContain(formatCurrency(28000, 'USD'))
+    })
+  })
+
+  // ==========================================================================
+  // Task #610: reconciliation block, built from the statement prop alone
+  // ==========================================================================
+  describe('Task #610: reconciliation block', () => {
+    const cell = (id: string) => screen.getByTestId(id).textContent
+
+    it('prints totalBilled, totalPaid and their difference, each against its own literal', () => {
+      renderStatement(makeStatement({ totalBilled: 1200, totalPaid: 900.5 }))
+
+      expect(cell('reconciliation-charged')).toBe(formatCurrency(1200, 'USD'))
+      expect(cell('reconciliation-paid')).toBe(formatCurrency(900.5, 'USD'))
+      expect(cell('reconciliation-difference')).toBe(formatCurrency(299.5, 'USD'))
+      expect(screen.getByText('Diferencia: falta pagar')).toBeInTheDocument()
+    })
+
+    it('labels an overpayment as such and prints the magnitude, not a negative', () => {
+      renderStatement(makeStatement({ totalBilled: 100, totalPaid: 350 }))
+
+      expect(cell('reconciliation-difference')).toBe(formatCurrency(250, 'USD'))
+      expect(screen.getByText('Diferencia: pagado de más')).toBeInTheDocument()
+      expect(screen.queryByText('Diferencia: falta pagar')).toBeNull()
+    })
+
+    it('a patient with nothing billed or paid shows zeros, not an absent block', () => {
+      renderStatement(makeStatement())
+
+      expect(cell('reconciliation-charged')).toBe(formatCurrency(0, 'USD'))
+      expect(cell('reconciliation-paid')).toBe(formatCurrency(0, 'USD'))
+      expect(cell('reconciliation-difference')).toBe(formatCurrency(0, 'USD'))
+      expect(screen.getByText('Diferencia')).toBeInTheDocument()
+    })
+
+    it('rounds the difference to cents (0.1 + 0.2 float noise does not leak)', () => {
+      renderStatement(makeStatement({ totalBilled: 0.3, totalPaid: 0.1 + 0.1 }))
+
+      expect(cell('reconciliation-difference')).toBe(formatCurrency(0.1, 'USD'))
+    })
+
+    it('leaves debt and credit as the statement states them, even when they disagree with the difference', () => {
+      // Gross difference 700, but debt 450 (earmarks withheld): the two must not be reconciled.
+      renderStatement(
+        makeStatement({ appointmentsDebt: 450, advancesCredit: 0, totalBilled: 1000, totalPaid: 300 })
+      )
+
+      expect(valueFor('Deuda por consultas realizadas')).toMatch(/USD\s*450\.00/)
+      expect(cell('reconciliation-difference')).toBe(formatCurrency(700, 'USD'))
     })
   })
 })
