@@ -25,15 +25,30 @@ test.describe('Payment ledger (#610)', () => {
     const patient = await api('POST', '/patients', { firstName: 'E2E', lastName })
     const patientId: string = patient.id ?? patient.data?.id
     expect(patientId).toBeTruthy()
-    const doctor = await api('POST', '/doctors', {
-      firstName: 'E2E',
-      lastName: `Doc${tag}`,
-      workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
-    })
-    const doctorId: string = doctor.id ?? doctor.data?.id
+    // Reuse an existing doctor: the e2e tenant's plan caps doctors at 10 and CI's
+    // seeded tenant is already at the cap (PLAN_LIMIT_EXCEEDED, 403), so creating one
+    // per run cannot work there. The spec needs a doctor id, not a particular doctor;
+    // the patient (unique name) is what the assertions pin. Create one only on a
+    // tenant that has none at all (it then stays under the cap).
+    // GET /doctors answers { success, data: Doctor[] } (active doctors only).
+    const listed = await api('GET', '/doctors')
+    const doctorList = (listed.data ?? listed) as { id: string }[]
+    expect(Array.isArray(doctorList)).toBe(true)
+    const doctor: { id?: string; data?: { id: string } } =
+      doctorList[0] ??
+      (await api('POST', '/doctors', {
+        firstName: 'E2E',
+        lastName: `Doc${tag}`,
+        workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+      }))
+    const doctorId = doctor.id ?? doctor.data?.id
+    expect(doctorId).toBeTruthy()
 
     // Chair payment: the visit's own paidAmount (cost 800, 500 paid that day).
+    // The doctor is shared, so the slot must be one no other spec or earlier run used:
+    // a past day derived from this run's own timestamp, never today's 09:00.
     const start = new Date()
+    start.setDate(start.getDate() - 30 - (Number(tag) % 4000))
     start.setHours(9, 0, 0, 0)
     const appt = await api('POST', '/appointments', {
       patientId,
@@ -53,8 +68,8 @@ test.describe('Payment ledger (#610)', () => {
     })
 
     // Prove the seed through the API before judging the screen.
-    const listed = await api('GET', `/patients/${patientId}/payments?includeReversed=true&limit=50`)
-    const rows = (listed.data ?? listed) as { kind: string; appointmentId: string | null }[]
+    const ledger = await api('GET', `/patients/${patientId}/payments?includeReversed=true&limit=50`)
+    const rows = (ledger.data ?? ledger) as { kind: string; appointmentId: string | null }[]
     expect(rows.map((r) => r.kind).sort()).toEqual(['ADVANCE', 'APPOINTMENT'])
     expect(rows.find((r) => r.kind === 'APPOINTMENT')?.appointmentId).toBeTruthy()
     expect(rows.find((r) => r.kind === 'ADVANCE')?.appointmentId).toBeNull()
@@ -83,6 +98,12 @@ test.describe('Payment ledger (#610)', () => {
     await expect(page.getByTestId('reconciliation-difference')).toContainText(money(150))
     await expect(reconciliation).toContainText('Diferencia: falta pagar')
     await expect(page.getByText('Deuda por consultas realizadas', { exact: true })).toBeVisible()
+
+    // The spec must not consume the tenant's doctor quota when a doctor already exists.
+    if (doctorList.length > 0) {
+      const after = await api('GET', '/doctors')
+      expect(((after.data ?? after) as unknown[]).length).toBe(doctorList.length)
+    }
 
     await page.screenshot({ path: `${SHOTS}/610-payment-ledger.png`, fullPage: true })
   })

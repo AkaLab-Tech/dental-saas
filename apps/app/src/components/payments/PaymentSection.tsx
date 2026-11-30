@@ -96,9 +96,13 @@ export function PaymentSection({
         })
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error loading payments')
+      // Same window as the rows: a rejection for a patient we have left must
+      // not paint its error over the current patient's ledger.
+      if (currentPatientId.current === patientId) {
+        setError(e instanceof Error ? e.message : 'Error loading payments')
+      }
     } finally {
-      setIsLoading(false)
+      if (currentPatientId.current === patientId) setIsLoading(false)
     }
   }, [patientId])
 
@@ -162,8 +166,12 @@ export function PaymentSection({
     }
   }
 
-  const handleDeletePayment = async (paymentId: string) => {
-    if (!confirm(t('payments.deleteConfirm'))) return
+  const handleDeletePayment = async (paymentId: string, kind: 'APPOINTMENT' | 'ADVANCE') => {
+    // A chair payment is not an "entrega": naming it so here is the confusion
+    // this ledger exists to remove.
+    const confirmKey =
+      kind === 'APPOINTMENT' ? 'payments.reverseConsultationConfirm' : 'payments.deleteConfirm'
+    if (!confirm(t(confirmKey))) return
 
     // Task #392: the reason is required, so a blank answer aborts rather than
     // reversing with an empty string — an audit row that says nothing is worse
@@ -316,7 +324,7 @@ export function PaymentSection({
                   be an affordance that only produces an error. */}
               {payment.isActive && can(Permission.PAYMENTS_DELETE) && (
                 <button
-                  onClick={() => handleDeletePayment(payment.id)}
+                  onClick={() => handleDeletePayment(payment.id, payment.kind)}
                   disabled={deletingId === payment.id}
                   className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50 shrink-0"
                   title={t('common.delete')}
