@@ -33,6 +33,7 @@ export type BudgetItemAppointmentMinAggregateOutputType = {
   appointmentId: string | null
   role: $Enums.BudgetItemAppointmentRole | null
   notes: string | null
+  outcome: $Enums.BudgetItemStatus | null
   createdById: string | null
   createdAt: Date | null
 }
@@ -43,6 +44,7 @@ export type BudgetItemAppointmentMaxAggregateOutputType = {
   appointmentId: string | null
   role: $Enums.BudgetItemAppointmentRole | null
   notes: string | null
+  outcome: $Enums.BudgetItemStatus | null
   createdById: string | null
   createdAt: Date | null
 }
@@ -53,6 +55,7 @@ export type BudgetItemAppointmentCountAggregateOutputType = {
   appointmentId: number
   role: number
   notes: number
+  outcome: number
   createdById: number
   createdAt: number
   _all: number
@@ -65,6 +68,7 @@ export type BudgetItemAppointmentMinAggregateInputType = {
   appointmentId?: true
   role?: true
   notes?: true
+  outcome?: true
   createdById?: true
   createdAt?: true
 }
@@ -75,6 +79,7 @@ export type BudgetItemAppointmentMaxAggregateInputType = {
   appointmentId?: true
   role?: true
   notes?: true
+  outcome?: true
   createdById?: true
   createdAt?: true
 }
@@ -85,6 +90,7 @@ export type BudgetItemAppointmentCountAggregateInputType = {
   appointmentId?: true
   role?: true
   notes?: true
+  outcome?: true
   createdById?: true
   createdAt?: true
   _all?: true
@@ -168,6 +174,7 @@ export type BudgetItemAppointmentGroupByOutputType = {
   appointmentId: string
   role: $Enums.BudgetItemAppointmentRole
   notes: string | null
+  outcome: $Enums.BudgetItemStatus | null
   createdById: string | null
   createdAt: Date
   _count: BudgetItemAppointmentCountAggregateOutputType | null
@@ -199,6 +206,7 @@ export type BudgetItemAppointmentWhereInput = {
   appointmentId?: Prisma.StringFilter<"BudgetItemAppointment"> | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFilter<"BudgetItemAppointment"> | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.StringNullableFilter<"BudgetItemAppointment"> | string | null
+  outcome?: Prisma.EnumBudgetItemStatusNullableFilter<"BudgetItemAppointment"> | $Enums.BudgetItemStatus | null
   createdById?: Prisma.StringNullableFilter<"BudgetItemAppointment"> | string | null
   createdAt?: Prisma.DateTimeFilter<"BudgetItemAppointment"> | Date | string
   budgetItem?: Prisma.XOR<Prisma.BudgetItemScalarRelationFilter, Prisma.BudgetItemWhereInput>
@@ -211,6 +219,7 @@ export type BudgetItemAppointmentOrderByWithRelationInput = {
   appointmentId?: Prisma.SortOrder
   role?: Prisma.SortOrder
   notes?: Prisma.SortOrderInput | Prisma.SortOrder
+  outcome?: Prisma.SortOrderInput | Prisma.SortOrder
   createdById?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   budgetItem?: Prisma.BudgetItemOrderByWithRelationInput
@@ -227,6 +236,7 @@ export type BudgetItemAppointmentWhereUniqueInput = Prisma.AtLeast<{
   appointmentId?: Prisma.StringFilter<"BudgetItemAppointment"> | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFilter<"BudgetItemAppointment"> | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.StringNullableFilter<"BudgetItemAppointment"> | string | null
+  outcome?: Prisma.EnumBudgetItemStatusNullableFilter<"BudgetItemAppointment"> | $Enums.BudgetItemStatus | null
   createdById?: Prisma.StringNullableFilter<"BudgetItemAppointment"> | string | null
   createdAt?: Prisma.DateTimeFilter<"BudgetItemAppointment"> | Date | string
   budgetItem?: Prisma.XOR<Prisma.BudgetItemScalarRelationFilter, Prisma.BudgetItemWhereInput>
@@ -239,6 +249,7 @@ export type BudgetItemAppointmentOrderByWithAggregationInput = {
   appointmentId?: Prisma.SortOrder
   role?: Prisma.SortOrder
   notes?: Prisma.SortOrderInput | Prisma.SortOrder
+  outcome?: Prisma.SortOrderInput | Prisma.SortOrder
   createdById?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   _count?: Prisma.BudgetItemAppointmentCountOrderByAggregateInput
@@ -255,6 +266,7 @@ export type BudgetItemAppointmentScalarWhereWithAggregatesInput = {
   appointmentId?: Prisma.StringWithAggregatesFilter<"BudgetItemAppointment"> | string
   role?: Prisma.EnumBudgetItemAppointmentRoleWithAggregatesFilter<"BudgetItemAppointment"> | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.StringNullableWithAggregatesFilter<"BudgetItemAppointment"> | string | null
+  outcome?: Prisma.EnumBudgetItemStatusNullableWithAggregatesFilter<"BudgetItemAppointment"> | $Enums.BudgetItemStatus | null
   createdById?: Prisma.StringNullableWithAggregatesFilter<"BudgetItemAppointment"> | string | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"BudgetItemAppointment"> | Date | string
 }
@@ -263,6 +275,7 @@ export type BudgetItemAppointmentCreateInput = {
   id?: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
   budgetItem: Prisma.BudgetItemCreateNestedOneWithoutAppointmentsInput
@@ -275,6 +288,7 @@ export type BudgetItemAppointmentUncheckedCreateInput = {
   appointmentId: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
 }
@@ -283,6 +297,7 @@ export type BudgetItemAppointmentUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   budgetItem?: Prisma.BudgetItemUpdateOneRequiredWithoutAppointmentsNestedInput
@@ -295,6 +310,7 @@ export type BudgetItemAppointmentUncheckedUpdateInput = {
   appointmentId?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -305,6 +321,7 @@ export type BudgetItemAppointmentCreateManyInput = {
   appointmentId: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
 }
@@ -313,6 +330,7 @@ export type BudgetItemAppointmentUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -323,6 +341,7 @@ export type BudgetItemAppointmentUncheckedUpdateManyInput = {
   appointmentId?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -349,6 +368,7 @@ export type BudgetItemAppointmentCountOrderByAggregateInput = {
   appointmentId?: Prisma.SortOrder
   role?: Prisma.SortOrder
   notes?: Prisma.SortOrder
+  outcome?: Prisma.SortOrder
   createdById?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
@@ -359,6 +379,7 @@ export type BudgetItemAppointmentMaxOrderByAggregateInput = {
   appointmentId?: Prisma.SortOrder
   role?: Prisma.SortOrder
   notes?: Prisma.SortOrder
+  outcome?: Prisma.SortOrder
   createdById?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
@@ -369,6 +390,7 @@ export type BudgetItemAppointmentMinOrderByAggregateInput = {
   appointmentId?: Prisma.SortOrder
   role?: Prisma.SortOrder
   notes?: Prisma.SortOrder
+  outcome?: Prisma.SortOrder
   createdById?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
@@ -461,10 +483,15 @@ export type EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput = {
   set?: $Enums.BudgetItemAppointmentRole
 }
 
+export type NullableEnumBudgetItemStatusFieldUpdateOperationsInput = {
+  set?: $Enums.BudgetItemStatus | null
+}
+
 export type BudgetItemAppointmentCreateWithoutAppointmentInput = {
   id?: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
   budgetItem: Prisma.BudgetItemCreateNestedOneWithoutAppointmentsInput
@@ -475,6 +502,7 @@ export type BudgetItemAppointmentUncheckedCreateWithoutAppointmentInput = {
   budgetItemId: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
 }
@@ -514,6 +542,7 @@ export type BudgetItemAppointmentScalarWhereInput = {
   appointmentId?: Prisma.StringFilter<"BudgetItemAppointment"> | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFilter<"BudgetItemAppointment"> | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.StringNullableFilter<"BudgetItemAppointment"> | string | null
+  outcome?: Prisma.EnumBudgetItemStatusNullableFilter<"BudgetItemAppointment"> | $Enums.BudgetItemStatus | null
   createdById?: Prisma.StringNullableFilter<"BudgetItemAppointment"> | string | null
   createdAt?: Prisma.DateTimeFilter<"BudgetItemAppointment"> | Date | string
 }
@@ -522,6 +551,7 @@ export type BudgetItemAppointmentCreateWithoutBudgetItemInput = {
   id?: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
   appointment: Prisma.AppointmentCreateNestedOneWithoutBudgetItemAppointmentsInput
@@ -532,6 +562,7 @@ export type BudgetItemAppointmentUncheckedCreateWithoutBudgetItemInput = {
   appointmentId: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
 }
@@ -567,6 +598,7 @@ export type BudgetItemAppointmentCreateManyAppointmentInput = {
   budgetItemId: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
 }
@@ -575,6 +607,7 @@ export type BudgetItemAppointmentUpdateWithoutAppointmentInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   budgetItem?: Prisma.BudgetItemUpdateOneRequiredWithoutAppointmentsNestedInput
@@ -585,6 +618,7 @@ export type BudgetItemAppointmentUncheckedUpdateWithoutAppointmentInput = {
   budgetItemId?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -594,6 +628,7 @@ export type BudgetItemAppointmentUncheckedUpdateManyWithoutAppointmentInput = {
   budgetItemId?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -603,6 +638,7 @@ export type BudgetItemAppointmentCreateManyBudgetItemInput = {
   appointmentId: string
   role?: $Enums.BudgetItemAppointmentRole
   notes?: string | null
+  outcome?: $Enums.BudgetItemStatus | null
   createdById?: string | null
   createdAt?: Date | string
 }
@@ -611,6 +647,7 @@ export type BudgetItemAppointmentUpdateWithoutBudgetItemInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   appointment?: Prisma.AppointmentUpdateOneRequiredWithoutBudgetItemAppointmentsNestedInput
@@ -621,6 +658,7 @@ export type BudgetItemAppointmentUncheckedUpdateWithoutBudgetItemInput = {
   appointmentId?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -630,6 +668,7 @@ export type BudgetItemAppointmentUncheckedUpdateManyWithoutBudgetItemInput = {
   appointmentId?: Prisma.StringFieldUpdateOperationsInput | string
   role?: Prisma.EnumBudgetItemAppointmentRoleFieldUpdateOperationsInput | $Enums.BudgetItemAppointmentRole
   notes?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  outcome?: Prisma.NullableEnumBudgetItemStatusFieldUpdateOperationsInput | $Enums.BudgetItemStatus | null
   createdById?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -642,6 +681,7 @@ export type BudgetItemAppointmentSelect<ExtArgs extends runtime.Types.Extensions
   appointmentId?: boolean
   role?: boolean
   notes?: boolean
+  outcome?: boolean
   createdById?: boolean
   createdAt?: boolean
   budgetItem?: boolean | Prisma.BudgetItemDefaultArgs<ExtArgs>
@@ -654,6 +694,7 @@ export type BudgetItemAppointmentSelectCreateManyAndReturn<ExtArgs extends runti
   appointmentId?: boolean
   role?: boolean
   notes?: boolean
+  outcome?: boolean
   createdById?: boolean
   createdAt?: boolean
   budgetItem?: boolean | Prisma.BudgetItemDefaultArgs<ExtArgs>
@@ -666,6 +707,7 @@ export type BudgetItemAppointmentSelectUpdateManyAndReturn<ExtArgs extends runti
   appointmentId?: boolean
   role?: boolean
   notes?: boolean
+  outcome?: boolean
   createdById?: boolean
   createdAt?: boolean
   budgetItem?: boolean | Prisma.BudgetItemDefaultArgs<ExtArgs>
@@ -678,11 +720,12 @@ export type BudgetItemAppointmentSelectScalar = {
   appointmentId?: boolean
   role?: boolean
   notes?: boolean
+  outcome?: boolean
   createdById?: boolean
   createdAt?: boolean
 }
 
-export type BudgetItemAppointmentOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "budgetItemId" | "appointmentId" | "role" | "notes" | "createdById" | "createdAt", ExtArgs["result"]["budgetItemAppointment"]>
+export type BudgetItemAppointmentOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "budgetItemId" | "appointmentId" | "role" | "notes" | "outcome" | "createdById" | "createdAt", ExtArgs["result"]["budgetItemAppointment"]>
 export type BudgetItemAppointmentInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   budgetItem?: boolean | Prisma.BudgetItemDefaultArgs<ExtArgs>
   appointment?: boolean | Prisma.AppointmentDefaultArgs<ExtArgs>
@@ -711,6 +754,10 @@ export type $BudgetItemAppointmentPayload<ExtArgs extends runtime.Types.Extensio
      * Free-form notes registered by the doctor at association / confirmation time
      */
     notes: string | null
+    /**
+     * Result of this scheduled work at this visit; null on historical links
+     */
+    outcome: $Enums.BudgetItemStatus | null
     /**
      * User id who registered this association
      */
@@ -1146,6 +1193,7 @@ export interface BudgetItemAppointmentFieldRefs {
   readonly appointmentId: Prisma.FieldRef<"BudgetItemAppointment", 'String'>
   readonly role: Prisma.FieldRef<"BudgetItemAppointment", 'BudgetItemAppointmentRole'>
   readonly notes: Prisma.FieldRef<"BudgetItemAppointment", 'String'>
+  readonly outcome: Prisma.FieldRef<"BudgetItemAppointment", 'BudgetItemStatus'>
   readonly createdById: Prisma.FieldRef<"BudgetItemAppointment", 'String'>
   readonly createdAt: Prisma.FieldRef<"BudgetItemAppointment", 'DateTime'>
 }

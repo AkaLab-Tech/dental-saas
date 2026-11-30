@@ -535,6 +535,13 @@ export type EnumBudgetItemAppointmentRoleFilter<$PrismaModel = never> = {
   not?: Prisma.NestedEnumBudgetItemAppointmentRoleFilter<$PrismaModel> | $Enums.BudgetItemAppointmentRole
 }
 
+export type EnumBudgetItemStatusNullableFilter<$PrismaModel = never> = {
+  equals?: $Enums.BudgetItemStatus | Prisma.EnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  in?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  notIn?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  not?: Prisma.NestedEnumBudgetItemStatusNullableFilter<$PrismaModel> | $Enums.BudgetItemStatus | null
+}
+
 export type EnumBudgetItemAppointmentRoleWithAggregatesFilter<$PrismaModel = never> = {
   equals?: $Enums.BudgetItemAppointmentRole | Prisma.EnumBudgetItemAppointmentRoleFieldRefInput<$PrismaModel>
   in?: $Enums.BudgetItemAppointmentRole[] | Prisma.ListEnumBudgetItemAppointmentRoleFieldRefInput<$PrismaModel>
@@ -543,6 +550,16 @@ export type EnumBudgetItemAppointmentRoleWithAggregatesFilter<$PrismaModel = nev
   _count?: Prisma.NestedIntFilter<$PrismaModel>
   _min?: Prisma.NestedEnumBudgetItemAppointmentRoleFilter<$PrismaModel>
   _max?: Prisma.NestedEnumBudgetItemAppointmentRoleFilter<$PrismaModel>
+}
+
+export type EnumBudgetItemStatusNullableWithAggregatesFilter<$PrismaModel = never> = {
+  equals?: $Enums.BudgetItemStatus | Prisma.EnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  in?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  notIn?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  not?: Prisma.NestedEnumBudgetItemStatusNullableWithAggregatesFilter<$PrismaModel> | $Enums.BudgetItemStatus | null
+  _count?: Prisma.NestedIntNullableFilter<$PrismaModel>
+  _min?: Prisma.NestedEnumBudgetItemStatusNullableFilter<$PrismaModel>
+  _max?: Prisma.NestedEnumBudgetItemStatusNullableFilter<$PrismaModel>
 }
 
 export type EnumAttachmentModuleFilter<$PrismaModel = never> = {
@@ -1042,6 +1059,13 @@ export type NestedEnumBudgetItemAppointmentRoleFilter<$PrismaModel = never> = {
   not?: Prisma.NestedEnumBudgetItemAppointmentRoleFilter<$PrismaModel> | $Enums.BudgetItemAppointmentRole
 }
 
+export type NestedEnumBudgetItemStatusNullableFilter<$PrismaModel = never> = {
+  equals?: $Enums.BudgetItemStatus | Prisma.EnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  in?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  notIn?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  not?: Prisma.NestedEnumBudgetItemStatusNullableFilter<$PrismaModel> | $Enums.BudgetItemStatus | null
+}
+
 export type NestedEnumBudgetItemAppointmentRoleWithAggregatesFilter<$PrismaModel = never> = {
   equals?: $Enums.BudgetItemAppointmentRole | Prisma.EnumBudgetItemAppointmentRoleFieldRefInput<$PrismaModel>
   in?: $Enums.BudgetItemAppointmentRole[] | Prisma.ListEnumBudgetItemAppointmentRoleFieldRefInput<$PrismaModel>
@@ -1050,6 +1074,16 @@ export type NestedEnumBudgetItemAppointmentRoleWithAggregatesFilter<$PrismaModel
   _count?: Prisma.NestedIntFilter<$PrismaModel>
   _min?: Prisma.NestedEnumBudgetItemAppointmentRoleFilter<$PrismaModel>
   _max?: Prisma.NestedEnumBudgetItemAppointmentRoleFilter<$PrismaModel>
+}
+
+export type NestedEnumBudgetItemStatusNullableWithAggregatesFilter<$PrismaModel = never> = {
+  equals?: $Enums.BudgetItemStatus | Prisma.EnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  in?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  notIn?: $Enums.BudgetItemStatus[] | Prisma.ListEnumBudgetItemStatusFieldRefInput<$PrismaModel> | null
+  not?: Prisma.NestedEnumBudgetItemStatusNullableWithAggregatesFilter<$PrismaModel> | $Enums.BudgetItemStatus | null
+  _count?: Prisma.NestedIntNullableFilter<$PrismaModel>
+  _min?: Prisma.NestedEnumBudgetItemStatusNullableFilter<$PrismaModel>
+  _max?: Prisma.NestedEnumBudgetItemStatusNullableFilter<$PrismaModel>
 }
 
 export type NestedEnumAttachmentModuleFilter<$PrismaModel = never> = {

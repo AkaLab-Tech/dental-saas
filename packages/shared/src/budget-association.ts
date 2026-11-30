@@ -13,3 +13,8 @@ export const ASSOCIABLE_BUDGET_STATUSES = ['APPROVED', 'PARTIAL'] as const
 export function isBudgetAssociable(status: string): boolean {
   return (ASSOCIABLE_BUDGET_STATUSES as readonly string[]).includes(status)
 }
+
+/** Outcomes a visit close can state for a scheduled budget item. */
+export const visitOutcomeValues = ['PENDING', 'IN_PROGRESS', 'EXECUTED'] as const
+
+export type VisitOutcome = (typeof visitOutcomeValues)[number]
