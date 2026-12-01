@@ -1,4 +1,9 @@
-import { prisma, Prisma, type BudgetItemAppointmentRole } from '@dental/database'
+import {
+  prisma,
+  Prisma,
+  type BudgetItemAppointmentRole,
+  type BudgetItemStatus,
+} from '@dental/database'
 import { isBudgetAssociable } from '@dental/shared'
 import { logger } from '../utils/logger.js'
 import { recalculateBudgetAggregates } from './budget.service.js'
@@ -27,7 +32,7 @@ export type BudgetAppointmentErrorCode =
 
 export type AppointmentBudgetItemSummary = Prisma.BudgetItemGetPayload<{
   select: typeof BUDGET_ITEM_SUMMARY_SELECT
-}> & { roles: BudgetItemAppointmentRole[] }
+}> & { roles: BudgetItemAppointmentRole[]; outcome: BudgetItemStatus | null }
 
 /** Internal control-flow error carrying a BudgetAppointmentErrorCode out of a $transaction rollback. */
 class BudgetAppointmentServiceError extends Error {
@@ -63,6 +68,7 @@ async function loadAppointmentBudgetItems(
     where: { appointmentId },
     select: {
       role: true,
+      outcome: true,
       budgetItem: { select: BUDGET_ITEM_SUMMARY_SELECT },
     },
   })
@@ -72,8 +78,13 @@ async function loadAppointmentBudgetItems(
     const existing = byItem.get(link.budgetItem.id)
     if (existing) {
       if (!existing.roles.includes(link.role)) existing.roles.push(link.role)
+      existing.outcome ??= link.outcome
     } else {
-      byItem.set(link.budgetItem.id, { ...link.budgetItem, roles: [link.role] })
+      byItem.set(link.budgetItem.id, {
+        ...link.budgetItem,
+        roles: [link.role],
+        outcome: link.outcome,
+      })
     }
   }
 
