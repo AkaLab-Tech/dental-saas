@@ -496,4 +496,126 @@ describe('Task #729: persisted outcome of each work scheduled at a visit', () =>
       expect((await balance(patientId)).credit).toBe(4000)
     })
   })
+
+  // ==========================================================================
+  // PR 4 — association guards on setAppointmentBudgetItems
+  // ==========================================================================
+  describe("PR 4 guard 1: an item from another patient's budget is refused", () => {
+    it('PUT budgetItemIds with a foreign item: 4xx ITEM_NOT_FOUND, no link, the item stays PENDING', async () => {
+      const owner = await newPatient()
+      const foreignItem = await seedPendingItem(owner, 1800)
+      const visitor = await newPatient()
+      const appointmentId = await createAppointment(visitor)
+
+      const res = await put(`/api/appointments/${appointmentId}`, { budgetItemIds: [foreignItem] })
+
+      expect(res.status).toBeGreaterThanOrEqual(400)
+      expect(JSON.stringify(res.body)).toContain('ITEM_NOT_FOUND')
+      expect(
+        await prisma.budgetItemAppointment.count({ where: { budgetItemId: foreignItem } })
+      ).toBe(0)
+      expect(await itemStatus(foreignItem)).toBe('PENDING')
+    })
+  })
+
+  describe('PR 4 guards 2 and 3: IN_PROGRESS is re-associable and un-association restores the right status', () => {
+    /** Visit A closes the item IN_PROGRESS (or the given outcome); returns the pieces for a follow-up. */
+    async function itemLeftBy(outcome: 'IN_PROGRESS' | 'PENDING') {
+      const fx = await scheduledVisit([2500])
+      const done = await put(`/api/appointments/${fx.appointmentId}/mark-done`, {
+        outcomes: [{ itemId: fx.items[0], outcome }],
+      })
+      expect(done.status).toBe(200)
+      expect(await itemStatus(fx.items[0])).toBe(outcome)
+      const followUp = await createAppointment(fx.patientId)
+      return { ...fx, followUp }
+    }
+
+    it('guard 2: an IN_PROGRESS item is associated to a follow-up visit (200) and becomes SCHEDULED', async () => {
+      const { items, followUp } = await itemLeftBy('IN_PROGRESS')
+      const res = await put(`/api/appointments/${followUp}`, { budgetItemIds: [items[0]] })
+      expect(res.status).toBe(200)
+      expect(await linkOf(followUp, items[0], 'SCHEDULED')).not.toBeNull()
+      expect(await itemStatus(items[0])).toBe('SCHEDULED')
+    })
+
+    it('guard 3a: un-associating restores IN_PROGRESS when the earlier visit holds an IN_PROGRESS outcome', async () => {
+      const { items, followUp } = await itemLeftBy('IN_PROGRESS')
+      expect(
+        (await put(`/api/appointments/${followUp}`, { budgetItemIds: [items[0]] })).status
+      ).toBe(200)
+      const res = await put(`/api/appointments/${followUp}`, { budgetItemIds: [] })
+      expect(res.status).toBe(200)
+      expect(await linkOf(followUp, items[0], 'SCHEDULED')).toBeNull()
+      expect(await itemStatus(items[0])).toBe('IN_PROGRESS')
+    })
+
+    it('guard 3b: un-associating gives PENDING when no visit holds an IN_PROGRESS outcome (earlier outcome PENDING)', async () => {
+      const { items, followUp } = await itemLeftBy('PENDING')
+      expect(
+        (await put(`/api/appointments/${followUp}`, { budgetItemIds: [items[0]] })).status
+      ).toBe(200)
+      expect(await itemStatus(items[0])).toBe('SCHEDULED')
+      const res = await put(`/api/appointments/${followUp}`, { budgetItemIds: [] })
+      expect(res.status).toBe(200)
+      expect(await itemStatus(items[0])).toBe('PENDING')
+    })
+
+    it('guard 3c: a link with a null outcome un-associates to PENDING as before', async () => {
+      const { appointmentId, items } = await scheduledVisit([2500])
+      expect((await linkOf(appointmentId, items[0], 'SCHEDULED'))!.outcome).toBeNull()
+      expect((await put(`/api/appointments/${appointmentId}`, { budgetItemIds: [] })).status).toBe(
+        200
+      )
+      expect(await itemStatus(items[0])).toBe('PENDING')
+    })
+  })
+
+  describe('PR 4 AC 2, production shape: the visit has no cost and its own paidAmount', () => {
+    it('work marked EXECUTED through outcomes: the balance falls by its price, in the response and in the aggregate', async () => {
+      const patientId = await newPatient()
+      const itemId = await seedPendingItem(patientId, 2500)
+      const { start, end } = slot()
+      // Created the way the clinic does: no cost, a paidAmount on the visit itself.
+      const created = await post('/api/appointments', {
+        patientId,
+        doctorId,
+        startTime: start.toISOString(),
+        endTime: end.toISOString(),
+        paidAmount: 4000,
+        budgetItemIds: [itemId],
+      })
+      expect(created.status).toBe(201)
+      const appointmentId = created.body.data.id as string
+
+      // The route recorded the paidAmount as a kind=APPOINTMENT payment.
+      const payments = await prisma.patientPayment.findMany({ where: { tenantId, patientId } })
+      expect(payments.map((p) => [p.kind, Number(p.amount)])).toEqual([['APPOINTMENT', 4000]])
+      // Pre-state: the work is not billable, nothing is owed.
+      expect(await balance(patientId)).toEqual({
+        totalDebt: 0,
+        totalPaid: 4000,
+        outstanding: 0,
+        credit: 4000,
+      })
+
+      const res = await put(`/api/appointments/${appointmentId}/mark-done`, {
+        outcomes: [{ itemId, outcome: 'EXECUTED' }],
+      })
+      expect(res.status).toBe(200)
+
+      expect((res.body.data as VisitBody).budgetItems).toEqual({
+        count: 1,
+        cost: 2500,
+        paidAmount: 2500,
+        outstanding: 0,
+      })
+      expect(await balance(patientId)).toEqual({
+        totalDebt: 2500,
+        totalPaid: 4000,
+        outstanding: 0,
+        credit: 1500,
+      })
+    })
+  })
 })

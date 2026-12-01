@@ -123,6 +123,10 @@ export async function setAppointmentBudgetItems(
 
   try {
     await prisma.$transaction(async (tx) => {
+      const visit = await tx.appointment.findFirstOrThrow({
+        where: { id: appointmentId, tenantId },
+        select: { patientId: true },
+      })
       const currentLinks = await tx.budgetItemAppointment.findMany({
         where: { appointmentId, role: 'SCHEDULED' },
         select: { budgetItemId: true },
@@ -133,17 +137,23 @@ export async function setAppointmentBudgetItems(
       const toRemove = [...currentIds].filter((id) => !desiredIds.includes(id))
 
       const affectedBudgetIds = new Set<string>()
-
+      if (toAdd.length) {
+        await tx.$queryRaw`SELECT id FROM budget_items WHERE id IN (${Prisma.join(toAdd)}) ORDER BY id FOR UPDATE`
+      }
       for (const itemId of toAdd) {
         const item = await tx.budgetItem.findFirst({
-          where: { id: itemId, budget: { tenantId, isActive: true } },
+          where: { id: itemId, budget: { tenantId, patientId: visit.patientId, isActive: true } },
           select: { id: true, budgetId: true, status: true, budget: { select: { status: true } } },
         })
         if (!item) throw new BudgetAppointmentServiceError('ITEM_NOT_FOUND')
         if (!isBudgetAssociable(item.budget.status)) {
           throw new BudgetAppointmentServiceError('BUDGET_NOT_ASSOCIABLE')
         }
-        if (item.status !== 'PENDING' && item.status !== 'SCHEDULED') {
+        if (
+          item.status !== 'PENDING' &&
+          item.status !== 'SCHEDULED' &&
+          item.status !== 'IN_PROGRESS'
+        ) {
           throw new BudgetAppointmentServiceError('ITEM_NOT_ELIGIBLE')
         }
 
@@ -179,7 +189,17 @@ export async function setAppointmentBudgetItems(
             select: { id: true },
           })
           if (!hasExecutedRow) {
-            await tx.budgetItem.update({ where: { id: itemId }, data: { status: 'PENDING' } })
+            const holdsInProgress = await tx.budgetItemAppointment.count({
+              where: {
+                budgetItemId: itemId,
+                outcome: 'IN_PROGRESS',
+                appointment: { isActive: true },
+              },
+            })
+            await tx.budgetItem.update({
+              where: { id: itemId },
+              data: { status: holdsInProgress ? 'IN_PROGRESS' : 'PENDING' },
+            })
           }
         }
         affectedBudgetIds.add(item.budgetId)
