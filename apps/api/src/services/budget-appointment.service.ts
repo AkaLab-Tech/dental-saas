@@ -39,9 +39,10 @@ class BudgetAppointmentServiceError extends Error {
 
 async function verifyAppointmentInTenant(
   tenantId: string,
-  appointmentId: string
+  appointmentId: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<boolean> {
-  const appointment = await prisma.appointment.findFirst({
+  const appointment = await db.appointment.findFirst({
     where: { id: appointmentId, tenantId },
     select: { id: true },
   })
@@ -55,9 +56,10 @@ async function verifyAppointmentInTenant(
  * appointment belongs to the tenant.
  */
 async function loadAppointmentBudgetItems(
-  appointmentId: string
+  appointmentId: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<AppointmentBudgetItemSummary[]> {
-  const links = await prisma.budgetItemAppointment.findMany({
+  const links = await db.budgetItemAppointment.findMany({
     where: { appointmentId },
     select: {
       role: true,
@@ -258,24 +260,30 @@ export async function validateExecutableBudgetItems(
  * role=EXECUTED join row (upsert, idempotent on repeat calls). Items not
  * listed remain SCHEDULED — there is no auto-execution of the rest.
  * Rejects any id not currently SCHEDULED-linked to this appointment.
+ *
+ * With `client`, the writes join the caller's transaction instead of opening
+ * one, and the paid-status recalculation is left to the caller, which must run
+ * it after that transaction commits. A failure result does not roll back the
+ * caller's transaction; the caller must abort it.
  */
 export async function confirmExecutedBudgetItems(
   tenantId: string,
   appointmentId: string,
   itemIds: string[],
-  userId: string | null
+  userId: string | null,
+  client?: Prisma.TransactionClient
 ): Promise<
   | { success: true; data: AppointmentBudgetItemSummary[] }
   | { success: false; code: BudgetAppointmentErrorCode }
 > {
-  const appointmentExists = await verifyAppointmentInTenant(tenantId, appointmentId)
+  const appointmentExists = await verifyAppointmentInTenant(tenantId, appointmentId, client)
   if (!appointmentExists) return { success: false, code: 'APPOINTMENT_NOT_FOUND' }
 
   const desiredIds = Array.from(new Set(itemIds))
 
   if (desiredIds.length > 0) {
     try {
-      await prisma.$transaction(async (tx) => {
+      const run = async (tx: Prisma.TransactionClient) => {
         await assertItemsExecutable(tx, tenantId, appointmentId, desiredIds)
 
         const affectedBudgetIds = new Set<string>()
@@ -305,7 +313,9 @@ export async function confirmExecutedBudgetItems(
         for (const budgetId of affectedBudgetIds) {
           await recalculateBudgetAggregates(tx, budgetId)
         }
-      })
+      }
+      if (client) await run(client)
+      else await prisma.$transaction(run)
     } catch (e) {
       if (e instanceof BudgetAppointmentServiceError) {
         return { success: false, code: e.code }
@@ -316,14 +326,16 @@ export async function confirmExecutedBudgetItems(
     // Task #544: an executed item is a new charge, so the patient's credit is
     // consumed and the persisted isPaid caches must follow, outside the
     // transaction like every other recalculatePaidStatus caller.
-    const appointment = await prisma.appointment.findUnique({
-      where: { id: appointmentId },
-      select: { patientId: true },
-    })
-    if (appointment) await recalculatePaidStatus(tenantId, appointment.patientId)
+    if (!client) {
+      const appointment = await prisma.appointment.findUnique({
+        where: { id: appointmentId },
+        select: { patientId: true },
+      })
+      if (appointment) await recalculatePaidStatus(tenantId, appointment.patientId)
+    }
   }
 
-  const data = await loadAppointmentBudgetItems(appointmentId)
+  const data = await loadAppointmentBudgetItems(appointmentId, client)
   logger.info(
     { tenantId, appointmentId, itemIds: desiredIds },
     'Appointment budget items confirmed executed'

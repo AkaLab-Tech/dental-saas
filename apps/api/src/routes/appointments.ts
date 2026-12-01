@@ -1,7 +1,7 @@
 import { Router, type IRouter } from 'express'
 import { z } from 'zod'
 import React from 'react'
-import { AppointmentStatus } from '@dental/database'
+import { AppointmentStatus, prisma } from '@dental/database'
 import { requireMinRole } from '../middleware/auth.js'
 import { requireOwnership } from '../middleware/ownership.js'
 import { hasPermission, Permission } from '../middleware/permissions.js'
@@ -28,6 +28,7 @@ import {
   carryExecutedLinksFromReplacedAppointment,
   type BudgetAppointmentErrorCode,
 } from '../services/budget-appointment.service.js'
+import { recalculatePaidStatus } from '../services/payment.service.js'
 import { PdfService } from '../services/pdf.service.js'
 import { AppointmentReceiptPdf } from '../pdfs/AppointmentReceiptPdf.js'
 
@@ -144,6 +145,8 @@ function mapErrorCodeToStatus(code: string): number {
 function canManageBudgetItems(role: string): boolean {
   return hasPermission(role as UserRole, Permission.BUDGETS_UPDATE)
 }
+
+class BudgetItemsRollback extends Error {}
 
 function sendBudgetItemsError(
   res: import('express').Response,
@@ -571,7 +574,40 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
       if (!validation.success) return sendBudgetItemsError(res, validation.code)
     }
 
-    const result = await markAppointmentDone(tenantId, id, parse.data.notes)
+    const hasExecutedItems = executedBudgetItemIds !== undefined && executedBudgetItemIds.length > 0
+    let result: Awaited<ReturnType<typeof markAppointmentDone>>
+
+    if (hasExecutedItems) {
+      const userId = req.user!.profileUserId || req.user!.userId
+      let failure: { code: BudgetAppointmentErrorCode } | { result: typeof result } | undefined
+      try {
+        result = await prisma.$transaction(async (tx) => {
+          const done = await markAppointmentDone(tenantId, id, parse.data.notes, tx)
+          if (done.error) {
+            failure = { result: done }
+            throw new BudgetItemsRollback()
+          }
+          const confirmResult = await confirmExecutedBudgetItems(
+            tenantId,
+            id,
+            executedBudgetItemIds,
+            userId,
+            tx
+          )
+          if (!confirmResult.success) {
+            failure = { code: confirmResult.code }
+            throw new BudgetItemsRollback()
+          }
+          return done
+        })
+      } catch (e) {
+        if (!(e instanceof BudgetItemsRollback) || !failure) throw e
+        if ('code' in failure) return sendBudgetItemsError(res, failure.code)
+        result = failure.result
+      }
+    } else {
+      result = await markAppointmentDone(tenantId, id, parse.data.notes)
+    }
 
     if (result.error) {
       const status = mapErrorCodeToStatus(result.error.code)
@@ -581,15 +617,10 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
       })
     }
 
-    if (executedBudgetItemIds !== undefined && executedBudgetItemIds.length > 0) {
-      const userId = req.user!.profileUserId || req.user!.userId
-      const confirmResult = await confirmExecutedBudgetItems(
-        tenantId,
-        id,
-        executedBudgetItemIds,
-        userId
-      )
-      if (!confirmResult.success) return sendBudgetItemsError(res, confirmResult.code)
+    if (hasExecutedItems) {
+      // The executed items are a new charge: refresh the persisted isPaid
+      // caches once the transaction has committed.
+      await recalculatePaidStatus(tenantId, result.appointment!.patientId)
 
       // Re-read so budgetItems (and the paidAmount/outstanding/isPaid the same
       // FIFO run derives) describe the EXECUTED links this request just created.
