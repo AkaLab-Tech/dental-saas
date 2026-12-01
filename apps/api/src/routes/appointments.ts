@@ -5,7 +5,7 @@ import { AppointmentStatus, prisma } from '@dental/database'
 import { requireMinRole } from '../middleware/auth.js'
 import { requireOwnership } from '../middleware/ownership.js'
 import { hasPermission, Permission } from '../middleware/permissions.js'
-import type { UserRole } from '@dental/shared'
+import { visitOutcomeValues, type UserRole, type VisitOutcome } from '@dental/shared'
 import {
   listAppointments,
   countAppointments,
@@ -28,6 +28,7 @@ import {
   carryExecutedLinksFromReplacedAppointment,
   type BudgetAppointmentErrorCode,
 } from '../services/budget-appointment.service.js'
+import { resolveVisitWork } from '../services/visit-outcomes.js'
 import { recalculatePaidStatus } from '../services/payment.service.js'
 import { PdfService } from '../services/pdf.service.js'
 import { AppointmentReceiptPdf } from '../pdfs/AppointmentReceiptPdf.js'
@@ -60,7 +61,15 @@ const costSchema = z
   .min(0, { message: 'Cost cannot be negative' })
   .optional()
 
+// Outcome of each scheduled work. Optional: a close without outcomes behaves as before.
+const visitFields = {
+  outcomes: z
+    .array(z.object({ itemId: z.string().min(1), outcome: z.enum(visitOutcomeValues) }))
+    .optional(),
+}
+
 const createAppointmentSchema = z.object({
+  ...visitFields,
   patientId: z.string().min(1, 'Patient ID is required'),
   doctorId: z.string().min(1, 'Doctor ID is required'),
   startTime: dateTimeSchema,
@@ -85,6 +94,7 @@ const createAppointmentSchema = z.object({
 const clearableCostSchema = costSchema.nullable()
 
 const updateAppointmentSchema = z.object({
+  ...visitFields,
   patientId: z.string().min(1).optional(),
   doctorId: z.string().min(1).optional(),
   startTime: dateTimeSchema.optional(),
@@ -102,6 +112,7 @@ const updateAppointmentSchema = z.object({
 })
 
 const markDoneSchema = z.object({
+  ...visitFields,
   notes: z.string().max(5000).optional(),
   // Subset of currently SCHEDULED-linked items to confirm as executed. Omit/empty = confirm none.
   executedBudgetItemIds: z.array(z.string()).optional(),
@@ -147,6 +158,38 @@ function canManageBudgetItems(role: string): boolean {
 }
 
 class BudgetItemsRollback extends Error {}
+
+/**
+ * Store the stated outcomes in one transaction, then refresh the isPaid caches
+ * (outside it, like every recalculatePaidStatus caller). Returns the failing
+ * code, with every write rolled back, or null.
+ */
+async function applyVisitOutcomes(
+  tenantId: string,
+  id: string,
+  userId: string | null,
+  outcomes: { itemId: string; outcome: VisitOutcome }[]
+): Promise<BudgetAppointmentErrorCode | null> {
+  let failure: BudgetAppointmentErrorCode | undefined
+  try {
+    await prisma.$transaction(async (tx) => {
+      const resolved = await resolveVisitWork(tx, tenantId, id, userId, outcomes)
+      if (!resolved.success) {
+        failure = resolved.code
+        throw new BudgetItemsRollback()
+      }
+    })
+  } catch (e) {
+    if (!(e instanceof BudgetItemsRollback) || !failure) throw e
+    return failure
+  }
+  const visit = await prisma.appointment.findFirst({
+    where: { id, tenantId },
+    select: { patientId: true },
+  })
+  if (visit) await recalculatePaidStatus(tenantId, visit.patientId)
+  return null
+}
 
 function sendBudgetItemsError(
   res: import('express').Response,
@@ -403,9 +446,9 @@ appointmentsRouter.post('/', requireMinRole('CLINIC_ADMIN'), async (req, res, ne
       })
     }
 
-    const { budgetItemIds, ...appointmentData } = parse.data
+    const { outcomes = [], budgetItemIds, ...appointmentData } = parse.data
 
-    if (budgetItemIds !== undefined && !canManageBudgetItems(req.user!.role)) {
+    if ((budgetItemIds !== undefined || outcomes.length) && !canManageBudgetItems(req.user!.role)) {
       return res.status(403).json({
         success: false,
         error: { message: 'Insufficient permissions to manage budget items', code: 'FORBIDDEN' },
@@ -437,6 +480,11 @@ appointmentsRouter.post('/', requireMinRole('CLINIC_ADMIN'), async (req, res, ne
       if (!linkResult.success) return sendBudgetItemsError(res, linkResult.code)
     }
 
+    if (outcomes.length) {
+      const failed = await applyVisitOutcomes(tenantId, result.appointment!.id, userId, outcomes)
+      if (failed) return sendBudgetItemsError(res, failed)
+    }
+
     // The store appends this body wholesale, so a carried link must ride it.
     const carry = await carryExecutedLinksFromReplacedAppointment(
       tenantId,
@@ -444,7 +492,7 @@ appointmentsRouter.post('/', requireMinRole('CLINIC_ADMIN'), async (req, res, ne
       userId
     )
     const data =
-      carry.carried > 0
+      carry.carried > 0 || outcomes.length > 0
         ? await getAppointmentById(tenantId, result.appointment!.id)
         : result.appointment
 
@@ -491,9 +539,9 @@ appointmentsRouter.put('/:id', requireMinRole('DOCTOR'), requireOwnership('appoi
       })
     }
 
-    const { budgetItemIds, ...appointmentData } = parse.data
+    const { outcomes = [], budgetItemIds, ...appointmentData } = parse.data
 
-    if (budgetItemIds !== undefined && !canManageBudgetItems(req.user!.role)) {
+    if ((budgetItemIds !== undefined || outcomes.length) && !canManageBudgetItems(req.user!.role)) {
       return res.status(403).json({
         success: false,
         error: { message: 'Insufficient permissions to manage budget items', code: 'FORBIDDEN' },
@@ -522,6 +570,14 @@ appointmentsRouter.put('/:id', requireMinRole('DOCTOR'), requireOwnership('appoi
     if (appointmentData.status === 'CANCELLED') {
       const releaseResult = await setAppointmentBudgetItems(tenantId, id, [], userId)
       if (!releaseResult.success) return sendBudgetItemsError(res, releaseResult.code)
+    }
+
+    if (outcomes.length) {
+      const failed = await applyVisitOutcomes(tenantId, id, userId, outcomes)
+      if (failed) return sendBudgetItemsError(res, failed)
+      // Re-read so the balance the new charge changes rides the write response.
+      const resolved = await getAppointmentById(tenantId, id)
+      if (resolved) return res.json({ success: true, data: resolved })
     }
 
     res.json({ success: true, data: result.appointment })
@@ -553,11 +609,11 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
       })
     }
 
-    const { executedBudgetItemIds } = parse.data
+    const { executedBudgetItemIds, outcomes = [] } = parse.data
 
     if (
-      executedBudgetItemIds !== undefined &&
-      executedBudgetItemIds.length > 0 &&
+      ((executedBudgetItemIds !== undefined && executedBudgetItemIds.length > 0) ||
+        outcomes.length > 0) &&
       !canManageBudgetItems(req.user!.role)
     ) {
       return res.status(403).json({
@@ -574,7 +630,9 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
       if (!validation.success) return sendBudgetItemsError(res, validation.code)
     }
 
-    const hasExecutedItems = executedBudgetItemIds !== undefined && executedBudgetItemIds.length > 0
+    const hasExecutedItems =
+      (executedBudgetItemIds !== undefined && executedBudgetItemIds.length > 0) ||
+      outcomes.length > 0
     let result: Awaited<ReturnType<typeof markAppointmentDone>>
 
     if (hasExecutedItems) {
@@ -587,10 +645,15 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
             failure = { result: done }
             throw new BudgetItemsRollback()
           }
+          const resolved = await resolveVisitWork(tx, tenantId, id, userId, outcomes)
+          if (!resolved.success) {
+            failure = { code: resolved.code }
+            throw new BudgetItemsRollback()
+          }
           const confirmResult = await confirmExecutedBudgetItems(
             tenantId,
             id,
-            executedBudgetItemIds,
+            executedBudgetItemIds ?? [],
             userId,
             tx
           )
