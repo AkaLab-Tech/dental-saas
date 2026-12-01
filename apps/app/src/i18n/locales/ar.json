@@ -458,6 +458,9 @@
       "alreadyExecuted": "تم تنفيذه بالفعل",
       "notesLabel": "ملاحظات",
       "confirm": "وضع علامة مكتمل",
+      "workQuestion": "ما نتيجة كل علاج؟",
+      "chooseOutcome": "اختر النتيجة",
+      "outcome": {"PENDING": "مؤجل", "IN_PROGRESS": "بدأ ويستمر في الزيارة التالية", "EXECUTED": "اكتمل في هذه الزيارة"},
       "noItems": "لا توجد بنود ميزانية مرتبطة بهذا الموعد."
     },
     "errors": {

@@ -213,10 +213,11 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     const completeDialog = page.getByRole('dialog')
     await expect(completeDialog).toBeVisible()
     await expect(completeDialog.getByText(/completar cita/i)).toBeVisible()
-    const executedToggles = completeDialog.getByRole('checkbox')
-    await expect(executedToggles).toHaveCount(2)
-    await expect(executedToggles.nth(0)).toBeChecked()
-    await expect(executedToggles.nth(1)).toBeChecked()
+    const outcomeSelects = completeDialog.getByRole('combobox')
+    await expect(outcomeSelects).toHaveCount(2)
+    for (const select of await outcomeSelects.all()) {
+      await select.selectOption({ label: 'Se terminó en esta cita' })
+    }
     await completeDialog.getByRole('button', { name: /marcar completada/i }).click()
     await expect(completeDialog).not.toBeVisible()
 

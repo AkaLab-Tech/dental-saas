@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import i18n from 'i18next'
 import '@/i18n'
@@ -89,12 +89,12 @@ function renderModal(props: Partial<ComponentProps<typeof AppointmentCompleteMod
   return { onClose, onCompleted, ...utils }
 }
 
-// The scheduled-item checkbox is wrapped in a <label>; scope the query to
-// that row so it can't be confused with the notes field or another item.
-function getScheduledItemCheckbox(description: string) {
-  const row = screen.getByText(description).closest('label')
+// Each scheduled item is a <label> wrapping its outcome <select>; scope the
+// query to that row so it can't be confused with another item.
+function getOutcomeSelect(description: string) {
+  const row = screen.getByText(description, { exact: false }).closest('label')
   if (!row) throw new Error(`No scheduled row found for "${description}"`)
-  return within(row).getByRole('checkbox')
+  return within(row).getByRole('combobox')
 }
 
 // Already-executed items render as a plain <div> row (not a <label>, since
@@ -118,7 +118,7 @@ describe('AppointmentCompleteModal', () => {
   })
 
   describe('default state', () => {
-    it('renders SCHEDULED items with their checkboxes checked by default (opt-out, not opt-in)', async () => {
+    it('renders SCHEDULED items with an unanswered outcome select and no preselection', async () => {
       getAppointmentBudgetItemsMock.mockResolvedValue([
         makeItem({ id: 'item-1', description: 'Limpieza dental', roles: ['SCHEDULED'] }),
         makeItem({ id: 'item-2', description: 'Extracción de muela', roles: ['SCHEDULED'] }),
@@ -126,44 +126,32 @@ describe('AppointmentCompleteModal', () => {
 
       renderModal()
 
-      await waitFor(() => expect(screen.getByText('Limpieza dental')).toBeInTheDocument())
-      expect(getScheduledItemCheckbox('Limpieza dental')).toBeChecked()
-      expect(getScheduledItemCheckbox('Extracción de muela')).toBeChecked()
+      await waitFor(() => expect(screen.getByText('Limpieza dental', { exact: false })).toBeInTheDocument())
+      expect(getOutcomeSelect('Limpieza dental')).toHaveValue('')
+      expect(getOutcomeSelect('Extracción de muela')).toHaveValue('')
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     })
   })
 
   describe('confirm payload', () => {
-    it('excludes an item the doctor unticks, keeping the other default-checked one', async () => {
+    it('sends the outcome chosen for each scheduled item, as outcomes and not as executed ids', async () => {
       getAppointmentBudgetItemsMock.mockResolvedValue([
         makeItem({ id: 'item-1', description: 'Limpieza dental', roles: ['SCHEDULED'] }),
         makeItem({ id: 'item-2', description: 'Extracción de muela', roles: ['SCHEDULED'] }),
       ])
 
       renderModal()
-      await waitFor(() => expect(screen.getByText('Limpieza dental')).toBeInTheDocument())
+      await waitFor(() => expect(screen.getByText('Limpieza dental', { exact: false })).toBeInTheDocument())
 
-      fireEvent.click(getScheduledItemCheckbox('Limpieza dental'))
-      expect(getScheduledItemCheckbox('Limpieza dental')).not.toBeChecked()
-      expect(getScheduledItemCheckbox('Extracción de muela')).toBeChecked()
-
+      fireEvent.change(getOutcomeSelect('Limpieza dental'), { target: { value: 'EXECUTED' } })
+      fireEvent.change(getOutcomeSelect('Extracción de muela'), { target: { value: 'IN_PROGRESS' } })
       fireEvent.click(screen.getByRole('button', { name: CONFIRM_BTN }))
 
       await waitFor(() => expect(completeAppointmentMock).toHaveBeenCalled())
-      expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, ['item-2'])
-    })
-
-    it('sends all default-checked item ids when nothing is toggled off', async () => {
-      getAppointmentBudgetItemsMock.mockResolvedValue([
-        makeItem({ id: 'item-1', description: 'Limpieza dental', roles: ['SCHEDULED'] }),
+      expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, undefined, [
+        { itemId: 'item-1', outcome: 'EXECUTED' },
+        { itemId: 'item-2', outcome: 'IN_PROGRESS' },
       ])
-
-      renderModal()
-      await waitFor(() => expect(screen.getByText('Limpieza dental')).toBeInTheDocument())
-
-      fireEvent.click(screen.getByRole('button', { name: CONFIRM_BTN }))
-
-      await waitFor(() => expect(completeAppointmentMock).toHaveBeenCalled())
-      expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, ['item-1'])
     })
 
     it('passes typed notes through to completeAppointment', async () => {
@@ -181,13 +169,14 @@ describe('AppointmentCompleteModal', () => {
       expect(completeAppointmentMock).toHaveBeenCalledWith(
         'apt-1',
         'Paciente toleró bien el procedimiento',
-        []
+        undefined,
+        undefined
       )
     })
   })
 
   describe('already-executed items', () => {
-    it('renders them disabled and read-only with the already-executed badge, separate from toggleable items', async () => {
+    it('renders them disabled and read-only with the badge, and does not ask about them again', async () => {
       getAppointmentBudgetItemsMock.mockResolvedValue([
         makeItem({ id: 'item-1', description: 'Limpieza dental', roles: ['SCHEDULED'] }),
         makeItem({ id: 'item-2', description: 'Corona dental', status: 'EXECUTED', roles: ['SCHEDULED', 'EXECUTED'] }),
@@ -196,25 +185,132 @@ describe('AppointmentCompleteModal', () => {
       renderModal()
       await waitFor(() => expect(screen.getByText('Corona dental')).toBeInTheDocument())
 
-      // Still-scheduled item stays a live, default-checked toggle.
-      expect(getScheduledItemCheckbox('Limpieza dental')).toBeChecked()
+      // Only the still-scheduled item gets an outcome select.
+      expect(screen.getAllByRole('combobox')).toHaveLength(1)
+      expect(() => getOutcomeSelect('Corona dental')).toThrow()
 
-      // Already-executed item: disabled, pre-checked, badged, and not among
-      // the toggleable rows (querying it as a scheduled checkbox must fail).
       const executedRow = getExecutedItemRow('Corona dental')
       const executedCheckbox = within(executedRow).getByRole('checkbox')
       expect(executedCheckbox).toBeDisabled()
       expect(executedCheckbox).toBeChecked()
       expect(within(executedRow).getByText(ALREADY_EXECUTED_BADGE)).toBeInTheDocument()
-      expect(() => getScheduledItemCheckbox('Corona dental')).toThrow()
 
-      // Clicking the disabled checkbox must not toggle it into the payload;
-      // the still-scheduled item stays in it as its default-checked state.
       fireEvent.click(executedCheckbox)
+      fireEvent.change(getOutcomeSelect('Limpieza dental'), { target: { value: 'PENDING' } })
       fireEvent.click(screen.getByRole('button', { name: CONFIRM_BTN }))
 
       await waitFor(() => expect(completeAppointmentMock).toHaveBeenCalled())
-      expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, ['item-1'])
+      expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, undefined, [
+        { itemId: 'item-1', outcome: 'PENDING' },
+      ])
+    })
+  })
+
+  describe('confirm gating', () => {
+    it('keeps Confirm disabled until every still-scheduled work has an outcome, then enables it', async () => {
+      getAppointmentBudgetItemsMock.mockResolvedValue([
+        makeItem({ id: 'item-1', description: 'Limpieza dental', roles: ['SCHEDULED'] }),
+        makeItem({ id: 'item-2', description: 'Extracción de muela', roles: ['SCHEDULED'] }),
+      ])
+
+      renderModal()
+      await waitFor(() => expect(screen.getByText('Limpieza dental', { exact: false })).toBeInTheDocument())
+      const confirm = screen.getByRole('button', { name: CONFIRM_BTN })
+
+      expect(confirm).toBeDisabled()
+      fireEvent.change(getOutcomeSelect('Limpieza dental'), { target: { value: 'EXECUTED' } })
+      expect(confirm).toBeDisabled()
+      fireEvent.click(confirm)
+      expect(completeAppointmentMock).not.toHaveBeenCalled()
+
+      fireEvent.change(getOutcomeSelect('Extracción de muela'), { target: { value: 'PENDING' } })
+      expect(confirm).toBeEnabled()
+    })
+
+    it('does not count an already-executed work as unanswered', async () => {
+      getAppointmentBudgetItemsMock.mockResolvedValue([
+        makeItem({ id: 'item-2', description: 'Corona dental', status: 'EXECUTED', roles: ['SCHEDULED', 'EXECUTED'] }),
+      ])
+
+      renderModal()
+      await waitFor(() => expect(screen.getByText('Corona dental')).toBeInTheDocument())
+
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: CONFIRM_BTN })).toBeEnabled()
+    })
+  })
+
+  describe('locales', () => {
+    const cases = [
+      {
+        lng: 'es',
+        dir: 'ltr',
+        title: 'Completar cita',
+        question: '¿Qué pasó con cada trabajo?',
+        choose: 'Elegí una opción',
+        options: ['Quedó pendiente', 'Se empezó y continúa en otra cita', 'Se terminó en esta cita'],
+        executed: 'Ya ejecutado',
+        confirm: 'Marcar completada',
+        foreign: ['What happened to each treatment?', 'ما نتيجة كل علاج؟'],
+      },
+      {
+        lng: 'en',
+        dir: 'ltr',
+        title: 'Complete appointment',
+        question: 'What happened to each treatment?',
+        choose: 'Choose an outcome',
+        options: ['Deferred', 'Started, continues next visit', 'Finished at this visit'],
+        executed: 'Already executed',
+        confirm: 'Mark completed',
+        foreign: ['¿Qué pasó con cada trabajo?', 'ما نتيجة كل علاج؟'],
+      },
+      {
+        lng: 'ar',
+        dir: 'rtl',
+        title: 'إتمام الموعد',
+        question: 'ما نتيجة كل علاج؟',
+        choose: 'اختر النتيجة',
+        options: ['مؤجل', 'بدأ ويستمر في الزيارة التالية', 'اكتمل في هذه الزيارة'],
+        executed: 'تم تنفيذه بالفعل',
+        confirm: 'وضع علامة مكتمل',
+        foreign: ['What happened to each treatment?', '¿Qué pasó con cada trabajo?'],
+      },
+    ]
+
+    afterEach(async () => {
+      await i18n.changeLanguage('es')
+    })
+
+    it.each(cases)('renders the whole outcome UI in $lng only, with dir=$dir', async (c) => {
+      await i18n.changeLanguage(c.lng)
+      getAppointmentBudgetItemsMock.mockResolvedValue([
+        makeItem({ id: 'item-1', description: 'Work A', roles: ['SCHEDULED'] }),
+        makeItem({ id: 'item-2', description: 'Work B', status: 'EXECUTED', roles: ['SCHEDULED', 'EXECUTED'] }),
+      ])
+
+      renderModal()
+      await waitFor(() => expect(screen.getByText('Work A', { exact: false })).toBeInTheDocument())
+
+      expect(screen.getByText(c.question)).toBeInTheDocument()
+      const select = getOutcomeSelect('Work A')
+      expect(within(select).getByRole('option', { name: c.choose })).toBeInTheDocument()
+      expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([c.choose, ...c.options])
+      expect(screen.getByText(c.executed)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: c.confirm })).toBeInTheDocument()
+      if (c.title) expect(screen.getByText(c.title)).toBeInTheDocument()
+
+      // No string from either other locale leaks into the same render.
+      for (const other of c.foreign) expect(screen.queryByText(other)).not.toBeInTheDocument()
+      // Option values stay the raw enum, never a translated label.
+      expect(within(select).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual([
+        '',
+        'PENDING',
+        'IN_PROGRESS',
+        'EXECUTED',
+      ])
+
+      // RTL: the document direction follows the language.
+      expect(document.documentElement.dir).toBe(c.dir)
     })
   })
 
@@ -227,7 +323,9 @@ describe('AppointmentCompleteModal', () => {
 
       fireEvent.click(screen.getByRole('button', { name: CONFIRM_BTN }))
 
-      await waitFor(() => expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, []))
+      await waitFor(() =>
+        expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, undefined, undefined)
+      )
       await waitFor(() => expect(onCompleted).toHaveBeenCalled())
     })
   })
