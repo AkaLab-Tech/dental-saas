@@ -136,6 +136,7 @@ export interface AppointmentBudgetItemSummary {
   notes: string | null
   order: number
   roles: AppointmentBudgetItemRole[]
+  executedElsewhere?: boolean
 }
 
 export interface ListAppointmentsParams {
