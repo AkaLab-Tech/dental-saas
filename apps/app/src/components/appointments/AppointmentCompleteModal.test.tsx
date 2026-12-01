@@ -52,6 +52,7 @@ function makeItem(overrides: Partial<AppointmentBudgetItemSummary> = {}): Appoin
     notes: null,
     order: 0,
     roles: ['SCHEDULED'],
+    executedElsewhere: false,
     ...overrides,
   }
 }
@@ -237,6 +238,102 @@ describe('AppointmentCompleteModal', () => {
 
       expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: CONFIRM_BTN })).toBeEnabled()
+    })
+  })
+
+  describe('work executed at another visit (#729 PR 5b)', () => {
+    const elsewhere = () =>
+      makeItem({ id: 'item-9', description: 'Corona hecha en otra cita', roles: ['SCHEDULED'], executedElsewhere: true })
+
+    it('guard 1: closes a visit whose other work is answered, Confirm enabled and the request sent without the elsewhere work', async () => {
+      getAppointmentBudgetItemsMock.mockResolvedValue([
+        makeItem({ id: 'item-1', description: 'Limpieza dental', roles: ['SCHEDULED'] }),
+        elsewhere(),
+      ])
+
+      const { onCompleted } = renderModal()
+      await waitFor(() => expect(screen.getByText('Limpieza dental', { exact: false })).toBeInTheDocument())
+      const confirm = screen.getByRole('button', { name: CONFIRM_BTN })
+
+      expect(confirm).toBeDisabled()
+      fireEvent.change(getOutcomeSelect('Limpieza dental'), { target: { value: 'IN_PROGRESS' } })
+      expect(confirm).toBeEnabled()
+      fireEvent.click(confirm)
+
+      await waitFor(() => expect(completeAppointmentMock).toHaveBeenCalled())
+      expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, undefined, [
+        { itemId: 'item-1', outcome: 'IN_PROGRESS' },
+      ])
+      await waitFor(() => expect(onCompleted).toHaveBeenCalled())
+    })
+
+    it('guard 2: the elsewhere work gets no choice and is shown read-only with the done works', async () => {
+      getAppointmentBudgetItemsMock.mockResolvedValue([
+        makeItem({ id: 'item-1', description: 'Limpieza dental', roles: ['SCHEDULED'] }),
+        elsewhere(),
+      ])
+
+      renderModal()
+      await waitFor(() => expect(screen.getByText('Corona hecha en otra cita')).toBeInTheDocument())
+
+      expect(screen.getAllByRole('combobox')).toHaveLength(1)
+      expect(() => getOutcomeSelect('Corona hecha en otra cita')).toThrow()
+      const row = getExecutedItemRow('Corona hecha en otra cita')
+      const checkbox = within(row).getByRole('checkbox')
+      expect(checkbox).toBeDisabled()
+      expect(checkbox).toBeChecked()
+      expect(within(row).getByText(ALREADY_EXECUTED_BADGE)).toBeInTheDocument()
+    })
+
+    it('guard 3: executedElsewhere false (the executing visit was soft-deleted) is asked like any scheduled work', async () => {
+      getAppointmentBudgetItemsMock.mockResolvedValue([
+        makeItem({ id: 'item-3', description: 'Corona con visita borrada', roles: ['SCHEDULED'], executedElsewhere: false }),
+      ])
+
+      renderModal()
+      await waitFor(() => expect(screen.getByText('Corona con visita borrada', { exact: false })).toBeInTheDocument())
+
+      expect(getOutcomeSelect('Corona con visita borrada')).toHaveValue('')
+      expect(screen.queryByText(ALREADY_EXECUTED_BADGE)).not.toBeInTheDocument()
+      const confirm = screen.getByRole('button', { name: CONFIRM_BTN })
+      expect(confirm).toBeDisabled()
+      fireEvent.change(getOutcomeSelect('Corona con visita borrada'), { target: { value: 'PENDING' } })
+      expect(confirm).toBeEnabled()
+      fireEvent.click(confirm)
+
+      await waitFor(() => expect(completeAppointmentMock).toHaveBeenCalled())
+      expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, undefined, [
+        { itemId: 'item-3', outcome: 'PENDING' },
+      ])
+    })
+
+    it('guard 3b: a response without the field (older server) behaves as not executed elsewhere', async () => {
+      const legacy = makeItem({ id: 'item-4', description: 'Obra sin campo', roles: ['SCHEDULED'] })
+      delete legacy.executedElsewhere
+      getAppointmentBudgetItemsMock.mockResolvedValue([legacy])
+
+      renderModal()
+      await waitFor(() => expect(screen.getByText('Obra sin campo', { exact: false })).toBeInTheDocument())
+
+      expect(getOutcomeSelect('Obra sin campo')).toHaveValue('')
+      expect(screen.getByRole('button', { name: CONFIRM_BTN })).toBeDisabled()
+    })
+
+    it('guard 4: a visit whose only scheduled work was executed elsewhere closes with no question', async () => {
+      getAppointmentBudgetItemsMock.mockResolvedValue([elsewhere()])
+
+      const { onCompleted } = renderModal()
+      await waitFor(() => expect(screen.getByText('Corona hecha en otra cita')).toBeInTheDocument())
+
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+      const confirm = screen.getByRole('button', { name: CONFIRM_BTN })
+      expect(confirm).toBeEnabled()
+      fireEvent.click(confirm)
+
+      await waitFor(() =>
+        expect(completeAppointmentMock).toHaveBeenCalledWith('apt-1', undefined, undefined, undefined)
+      )
+      await waitFor(() => expect(onCompleted).toHaveBeenCalled())
     })
   })
 

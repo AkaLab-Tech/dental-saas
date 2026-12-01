@@ -32,7 +32,7 @@ export type BudgetAppointmentErrorCode =
 
 export type AppointmentBudgetItemSummary = Prisma.BudgetItemGetPayload<{
   select: typeof BUDGET_ITEM_SUMMARY_SELECT
-}> & { roles: BudgetItemAppointmentRole[]; outcome: BudgetItemStatus | null }
+}> & { roles: BudgetItemAppointmentRole[]; outcome: BudgetItemStatus | null; executedElsewhere: boolean }
 
 /** Internal control-flow error carrying a BudgetAppointmentErrorCode out of a $transaction rollback. */
 class BudgetAppointmentServiceError extends Error {
@@ -84,9 +84,17 @@ async function loadAppointmentBudgetItems(
         ...link.budgetItem,
         roles: [link.role],
         outcome: link.outcome,
+        executedElsewhere: false,
       })
     }
   }
+
+  // Same predicate as resolveVisitWork (visit-outcomes.ts): an EXECUTED link on an active appointment.
+  const executedLinks = await db.budgetItemAppointment.findMany({
+    where: { budgetItemId: { in: Array.from(byItem.keys()) }, role: 'EXECUTED', appointment: { isActive: true } },
+    select: { budgetItemId: true },
+  })
+  for (const { budgetItemId } of executedLinks) byItem.get(budgetItemId)!.executedElsewhere = true
 
   return Array.from(byItem.values()).sort((a, b) => a.order - b.order)
 }

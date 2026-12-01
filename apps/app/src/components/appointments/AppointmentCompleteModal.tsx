@@ -72,8 +72,9 @@ export function AppointmentCompleteModal({
 
   if (!isOpen) return null
 
-  const scheduledItems = items.filter((item) => item.roles.includes('SCHEDULED') && !item.roles.includes('EXECUTED'))
-  const alreadyExecutedItems = items.filter((item) => item.roles.includes('EXECUTED'))
+  const isDone = (item: AppointmentBudgetItemSummary) => item.roles.includes('EXECUTED') || item.executedElsewhere
+  const scheduledItems = items.filter((item) => item.roles.includes('SCHEDULED') && !isDone(item))
+  const alreadyExecutedItems = items.filter(isDone)
 
   const outcomes = selectedOutcomes(scheduledItems, choices)
   const allAnswered = outcomes.length === scheduledItems.length
