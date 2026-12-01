@@ -1061,13 +1061,18 @@ export async function restoreAppointment(
 
 /**
  * Mark an appointment as completed
+ *
+ * With `client`, the read and the write join the caller's transaction and the
+ * allocation/payments enrichment is skipped: it reads through the global client
+ * and would see pre-commit state. The caller re-reads after it commits.
  */
 export async function markAppointmentDone(
   tenantId: string,
   id: string,
-  notes?: string
+  notes?: string,
+  client: Prisma.TransactionClient = prisma
 ): Promise<{ appointment?: SafeAppointment; error?: { code: AppointmentErrorCode; message: string } }> {
-  const existing = await prisma.appointment.findUnique({
+  const existing = await client.appointment.findUnique({
     where: { id },
     select: { tenantId: true, isActive: true, status: true },
   })
@@ -1080,7 +1085,7 @@ export async function markAppointmentDone(
     return { error: { code: 'ALREADY_INACTIVE', message: 'Cannot complete a deleted appointment' } }
   }
 
-  const appointment = await prisma.appointment.update({
+  const appointment = await client.appointment.update({
     where: { id },
     data: {
       status: 'COMPLETED',
@@ -1094,6 +1099,7 @@ export async function markAppointmentDone(
   })
 
   logger.info(`Appointment marked as done: ${id}`)
+  if (client !== prisma) return { appointment: appointment as SafeAppointment }
   return { appointment: await withAllocationAndPayments(tenantId, appointment as SafeAppointment) }
 }
 
