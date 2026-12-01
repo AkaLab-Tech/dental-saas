@@ -517,6 +517,47 @@ describe('appointment-api', () => {
     })
   })
 
+  describe('option (a) guard: create/update never carry outcomes', () => {
+    it('the request types reject an outcomes field (checked by typecheck)', () => {
+      const create = {
+        patientId: 'patient-789',
+        doctorId: 'doctor-012',
+        startTime: '2024-01-20T10:00:00Z',
+        endTime: '2024-01-20T10:30:00Z',
+      }
+      // @ts-expect-error outcomes only travel through mark-done
+      const badCreate: Parameters<typeof createAppointment>[0] = { ...create, outcomes: [] }
+      // @ts-expect-error outcomes only travel through mark-done
+      const badUpdate: Parameters<typeof updateAppointment>[1] = { cost: 1, outcomes: [] }
+      expect([badCreate.patientId, badUpdate.cost]).toEqual(['patient-789', 1])
+    })
+
+    it('createAppointment posts a body without an outcomes key', async () => {
+      vi.mocked(apiClient.post).mockResolvedValue({ data: { success: true, data: mockAppointment } })
+
+      await createAppointment({
+        patientId: 'patient-789',
+        doctorId: 'doctor-012',
+        startTime: '2024-01-20T10:00:00Z',
+        endTime: '2024-01-20T10:30:00Z',
+      })
+
+      const body = vi.mocked(apiClient.post).mock.calls[0][1] as Record<string, unknown>
+      expect(Object.keys(body)).not.toContain('outcomes')
+    })
+
+    it('updateAppointment puts a body without an outcomes key', async () => {
+      vi.mocked(apiClient.put).mockResolvedValue({ data: { success: true, data: mockAppointment } })
+
+      await updateAppointment('apt-123', {
+        cost: 150,
+      })
+
+      const body = vi.mocked(apiClient.put).mock.calls[0][1] as Record<string, unknown>
+      expect(Object.keys(body)).not.toContain('outcomes')
+    })
+  })
+
   describe('updateAppointment', () => {
     it('should update an appointment', async () => {
       const updatedAppointment = { ...mockAppointment, status: 'CONFIRMED' as AppointmentStatus }
@@ -642,6 +683,23 @@ describe('appointment-api', () => {
         executedBudgetItemIds: ['item-1', 'item-2'],
       })
       expect(result.status).toBe('COMPLETED')
+    })
+
+    it('should send outcomes in the mark-done body', async () => {
+      const completedAppointment = { ...mockAppointment, status: 'COMPLETED' as AppointmentStatus }
+      vi.mocked(apiClient.put).mockResolvedValue({ data: { success: true, data: completedAppointment } })
+
+      await markAppointmentDone('apt-123', undefined, undefined, [
+        { itemId: 'item-1', outcome: 'EXECUTED' },
+        { itemId: 'item-2', outcome: 'PENDING' },
+      ])
+
+      const body = vi.mocked(apiClient.put).mock.calls[0][1] as Record<string, unknown>
+      expect(vi.mocked(apiClient.put).mock.calls[0][0]).toBe('/appointments/apt-123/mark-done')
+      expect(body.outcomes).toEqual([
+        { itemId: 'item-1', outcome: 'EXECUTED' },
+        { itemId: 'item-2', outcome: 'PENDING' },
+      ])
     })
 
     it('should send an empty executedBudgetItemIds array as-is (no items executed)', async () => {

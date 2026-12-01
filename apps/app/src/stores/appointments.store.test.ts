@@ -540,6 +540,34 @@ describe('appointments.store', () => {
     })
   })
 
+  describe('option (a) guard: create/edit carry no outcomes', () => {
+    it('addAppointment forwards a payload without an outcomes key', async () => {
+      ;(createAppointment as Mock).mockResolvedValue(mockAppointment)
+      ;(getAppointmentStats as Mock).mockResolvedValue(mockStats)
+
+      await useAppointmentsStore.getState().addAppointment({
+        patientId: 'patient-789',
+        doctorId: 'doctor-101',
+        startTime: '2024-01-15T10:00:00Z',
+        endTime: '2024-01-15T11:00:00Z',
+      })
+
+      const payload = (createAppointment as Mock).mock.calls.at(-1)![0] as Record<string, unknown>
+      expect(Object.keys(payload)).not.toContain('outcomes')
+    })
+
+    it('editAppointment forwards a payload without an outcomes key', async () => {
+      useAppointmentsStore.setState({ appointments: [mockAppointment], calendarAppointments: [mockAppointment] })
+      ;(updateAppointment as Mock).mockResolvedValue(mockAppointment)
+      ;(getAppointmentStats as Mock).mockResolvedValue(mockStats)
+
+      await useAppointmentsStore.getState().editAppointment('appointment-123', { notes: 'Updated notes' })
+
+      const payload = (updateAppointment as Mock).mock.calls.at(-1)![1] as Record<string, unknown>
+      expect(Object.keys(payload)).not.toContain('outcomes')
+    })
+  })
+
   describe('editAppointment', () => {
     it('should update appointment in both lists', async () => {
       const updatedAppointment = { ...mockAppointment, notes: 'Updated notes' }
@@ -856,7 +884,24 @@ describe('appointments.store', () => {
         .getState()
         .completeAppointment('appointment-123', 'Done', ['item-1'])
 
-      expect(markAppointmentDone).toHaveBeenCalledWith('appointment-123', 'Done', ['item-1'])
+      expect(markAppointmentDone).toHaveBeenCalledWith('appointment-123', 'Done', ['item-1'], undefined)
+    })
+
+    it('should thread outcomes through to markAppointmentDone', async () => {
+      const completedAppointment = { ...mockAppointment, status: 'COMPLETED' as const }
+      useAppointmentsStore.setState({ appointments: [mockAppointment] })
+      ;(markAppointmentDone as Mock).mockResolvedValue(completedAppointment)
+      ;(getAppointmentStats as Mock).mockResolvedValue(mockStats)
+      const outcomes = [
+        { itemId: 'item-1', outcome: 'EXECUTED' as const },
+        { itemId: 'item-2', outcome: 'PENDING' as const },
+      ]
+
+      await useAppointmentsStore
+        .getState()
+        .completeAppointment('appointment-123', 'Done', undefined, outcomes)
+
+      expect(markAppointmentDone).toHaveBeenCalledWith('appointment-123', 'Done', undefined, outcomes)
     })
   })
 

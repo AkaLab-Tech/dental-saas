@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { VisitOutcome } from '@dental/shared'
 import {
   getAppointments,
   getAppointmentById,
@@ -58,7 +59,12 @@ export interface AppointmentsActions {
   editAppointment: (id: string, data: UpdateAppointmentData) => Promise<Appointment>
   removeAppointment: (id: string) => Promise<void>
   restoreDeletedAppointment: (id: string) => Promise<Appointment>
-  completeAppointment: (id: string, notes?: string, executedBudgetItemIds?: string[]) => Promise<Appointment>
+  completeAppointment: (
+    id: string,
+    notes?: string,
+    executedBudgetItemIds?: string[],
+    outcomes?: { itemId: string; outcome: VisitOutcome }[]
+  ) => Promise<Appointment>
 
   // UI state actions
   setSelectedAppointment: (appointment: Appointment | null) => void
@@ -303,10 +309,15 @@ export const useAppointmentsStore = create<AppointmentsState & InternalState & A
     }
   },
 
-  completeAppointment: async (id: string, notes?: string, executedBudgetItemIds?: string[]) => {
+  completeAppointment: async (
+    id: string,
+    notes?: string,
+    executedBudgetItemIds?: string[],
+    outcomes?: { itemId: string; outcome: VisitOutcome }[]
+  ) => {
     set({ isLoading: true, error: null })
     try {
-      const completedAppointment = await markAppointmentDone(id, notes, executedBudgetItemIds)
+      const completedAppointment = await markAppointmentDone(id, notes, executedBudgetItemIds, outcomes)
       set((state) => ({
         appointments: state.appointments.map((a) => (a.id === id ? completedAppointment : a)),
         calendarAppointments: state.calendarAppointments.map((a) => (a.id === id ? completedAppointment : a)),

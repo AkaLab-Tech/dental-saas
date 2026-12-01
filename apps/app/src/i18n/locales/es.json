@@ -458,6 +458,9 @@
       "alreadyExecuted": "Ya ejecutado",
       "notesLabel": "Notas",
       "confirm": "Marcar completada",
+      "workQuestion": "¿Qué pasó con cada trabajo?",
+      "chooseOutcome": "Elegí una opción",
+      "outcome": {"PENDING": "Quedó pendiente", "IN_PROGRESS": "Se empezó y continúa en otra cita", "EXECUTED": "Se terminó en esta cita"},
       "noItems": "Esta cita no tiene ítems de presupuesto asociados."
     },
     "errors": {

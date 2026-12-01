@@ -458,6 +458,9 @@
       "alreadyExecuted": "Already executed",
       "notesLabel": "Notes",
       "confirm": "Mark completed",
+      "workQuestion": "What happened to each treatment?",
+      "chooseOutcome": "Choose an outcome",
+      "outcome": {"PENDING": "Deferred", "IN_PROGRESS": "Started, continues next visit", "EXECUTED": "Finished at this visit"},
       "noItems": "This appointment has no associated budget items."
     },
     "errors": {

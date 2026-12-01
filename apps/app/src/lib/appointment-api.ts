@@ -3,6 +3,7 @@ import { formatCurrency } from './format'
 import i18n from '@/i18n'
 import type { BudgetItemStatus } from './budget-api'
 import type { ActorView } from './payment-api'
+import type { VisitOutcome } from '@dental/shared'
 
 // ============================================================================
 // Types
@@ -332,11 +333,13 @@ export async function restoreAppointment(id: string): Promise<Appointment> {
 export async function markAppointmentDone(
   id: string,
   notes?: string,
-  executedBudgetItemIds?: string[]
+  executedBudgetItemIds?: string[],
+  outcomes?: { itemId: string; outcome: VisitOutcome }[]
 ): Promise<Appointment> {
   const response = await apiClient.put<ApiResponse<Appointment>>(`/appointments/${id}/mark-done`, {
     notes,
     executedBudgetItemIds,
+    outcomes,
   })
   return response.data.data
 }

@@ -9,6 +9,8 @@ import {
 import { useAppointmentsStore } from '@/stores/appointments.store'
 import { formatCurrency } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth.store'
+import { VisitWorkOutcomes } from './VisitWorkOutcomes'
+import { selectedOutcomes, type WorkChoices } from './visit-work-choices'
 
 interface AppointmentCompleteModalProps {
   isOpen: boolean
@@ -29,7 +31,7 @@ export function AppointmentCompleteModal({
   const completeAppointment = useAppointmentsStore((s) => s.completeAppointment)
 
   const [items, setItems] = useState<AppointmentBudgetItemSummary[]>([])
-  const [executedItemIds, setExecutedItemIds] = useState<string[]>([])
+  const [choices, setChoices] = useState<WorkChoices>({})
   const [notes, setNotes] = useState('')
   const [isLoadingItems, setIsLoadingItems] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -39,7 +41,7 @@ export function AppointmentCompleteModal({
   useEffect(() => {
     if (!isOpen || !appointmentId) {
       setItems([])
-      setExecutedItemIds([])
+      setChoices({})
       setNotes('')
       setError(null)
       return
@@ -53,12 +55,7 @@ export function AppointmentCompleteModal({
       .then((data) => {
         if (cancelled) return
         setItems(data)
-        // Default ON — every still-SCHEDULED item is assumed executed; the
-        // doctor opts individual items OUT rather than opting each one in
-        // (opt-in defaults left items stuck SCHEDULED forever in practice).
-        setExecutedItemIds(
-          data.filter((item) => item.roles.includes('SCHEDULED') && !item.roles.includes('EXECUTED')).map((item) => item.id)
-        )
+        setChoices({})
       })
       .catch((e) => {
         if (cancelled) return
@@ -78,18 +75,15 @@ export function AppointmentCompleteModal({
   const scheduledItems = items.filter((item) => item.roles.includes('SCHEDULED') && !item.roles.includes('EXECUTED'))
   const alreadyExecutedItems = items.filter((item) => item.roles.includes('EXECUTED'))
 
-  const toggleItem = (itemId: string) => {
-    setExecutedItemIds((prev) =>
-      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
-    )
-  }
+  const outcomes = selectedOutcomes(scheduledItems, choices)
+  const allAnswered = outcomes.length === scheduledItems.length
 
   const handleConfirm = async () => {
     if (!appointmentId) return
     setIsSubmitting(true)
     setError(null)
     try {
-      await completeAppointment(appointmentId, notes || undefined, executedItemIds)
+      await completeAppointment(appointmentId, notes || undefined, undefined, outcomes.length ? outcomes : undefined)
       onCompleted?.()
       onClose()
     } catch (e) {
@@ -153,33 +147,10 @@ export function AppointmentCompleteModal({
               ) : scheduledItems.length === 0 && alreadyExecutedItems.length === 0 ? (
                 <p className="text-sm text-gray-500 italic py-1">{t('appointments.complete.noItems')}</p>
               ) : (
+                <div className="space-y-3">
+                  <VisitWorkOutcomes items={scheduledItems} choices={choices} onChange={setChoices} />
+                  {alreadyExecutedItems.length > 0 && (
                 <div className="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-56 overflow-y-auto">
-                  {scheduledItems.map((item) => (
-                    <label
-                      key={item.id}
-                      className="flex items-start gap-2 px-3 py-2 cursor-pointer hover:bg-gray-50"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={executedItemIds.includes(item.id)}
-                        onChange={() => toggleItem(item.id)}
-                        className="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
-                      />
-                      <span className="flex-1 min-w-0">
-                        <span className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-medium text-gray-900">{item.description}</span>
-                        </span>
-                        <span className="block text-xs text-gray-500 mt-0.5">
-                          {item.toothNumber && `${t('budgets.items.toothNumber')}: ${item.toothNumber} · `}
-                          {formatCurrency(Number(item.totalPrice), currency)}
-                        </span>
-                        <span className="block text-xs text-gray-600 mt-0.5">
-                          {t('appointments.complete.executedLabel')}
-                        </span>
-                      </span>
-                    </label>
-                  ))}
-
                   {alreadyExecutedItems.map((item) => (
                     <div key={item.id} className="flex items-start gap-2 px-3 py-2 opacity-60">
                       <input type="checkbox" checked disabled className="mt-0.5 w-4 h-4 text-gray-400 border-gray-300 rounded" />
@@ -197,6 +168,8 @@ export function AppointmentCompleteModal({
                       </span>
                     </div>
                   ))}
+                </div>
+                  )}
                 </div>
               )}
             </div>
@@ -230,7 +203,7 @@ export function AppointmentCompleteModal({
             <button
               type="button"
               onClick={handleConfirm}
-              disabled={isSubmitting || isLoadingItems}
+              disabled={isSubmitting || isLoadingItems || !allAnswered}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 transition-colors"
             >
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}

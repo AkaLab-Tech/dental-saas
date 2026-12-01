@@ -219,10 +219,13 @@ test('completing a visit from the agenda puts the executed-items amount on its o
 
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: /^completar cita$/i, level: 2 })).toBeVisible()
-  // Both associated items default to executed; the doctor opts out, not in.
-  const itemBoxes = dialog.getByRole('checkbox')
-  await expect(itemBoxes).toHaveCount(itemIds.length)
-  for (const box of await itemBoxes.all()) await expect(box).toBeChecked()
+  // Nothing is preselected: the doctor states what happened to each work.
+  const outcomeSelects = dialog.getByRole('combobox')
+  await expect(outcomeSelects).toHaveCount(itemIds.length)
+  await expect(dialog.getByRole('button', { name: /^marcar completada$/i })).toBeDisabled()
+  for (const select of await outcomeSelects.all()) {
+    await select.selectOption({ label: 'Se terminó en esta cita' })
+  }
   await dialog.screenshot({ path: `${SHOTS}/642-02-complete-modal-items-checked.png` })
 
   await dialog.getByRole('button', { name: /^marcar completada$/i }).click()
