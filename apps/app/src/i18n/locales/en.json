@@ -470,7 +470,7 @@
       "cannotUnmarkPaid": "Cannot mark as unpaid. To reverse the payment, delete the corresponding payment entry.",
       "exceedsBalance": "The payment amount exceeds the patient's outstanding balance.",
       "paymentFailed": "Failed to register the payment for this appointment.",
-      "visitOutcomesRequired": "Complete the appointment with the \"complete\" action and say what happened with each scheduled work.",
+      "visitOutcomesRequired": "Complete the appointment with the \"Mark as completed\" button and say what happened with each scheduled work.",
       "visitAlreadyCompleted": "This appointment is already completed. To record more work, associate it to another appointment.",
       "unexpected": "An unexpected error occurred. Please try again."
     }

@@ -7,6 +7,11 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
 import i18n, { i18nReady } from '@/i18n'
 import { getAppointmentApiErrorMessage } from './appointment-api'
+import esLocale from '@/i18n/locales/es.json'
+import enLocale from '@/i18n/locales/en.json'
+import arLocale from '@/i18n/locales/ar.json'
+
+const LOCALE_FILES = { es: esLocale, en: enLocale, ar: arLocale }
 
 type Code = 'VISIT_OUTCOMES_REQUIRED' | 'VISIT_ALREADY_COMPLETED'
 
@@ -23,18 +28,18 @@ function Banner({ code }: { code: Code }) {
 const EXPECTED: Record<'es' | 'en' | 'ar', Record<Code, string>> = {
   es: {
     VISIT_OUTCOMES_REQUIRED:
-      'Cierra la cita con la acción "completar" e indica qué pasó con cada trabajo programado.',
+      'Cerrá la cita con el botón "Marcar completada" e indicá qué pasó con cada trabajo programado.',
     VISIT_ALREADY_COMPLETED:
-      'Esta cita ya está completada. Para registrar más trabajo, asócialo a otra cita.',
+      'Esta cita ya está completada. Para registrar más trabajo, asocialo a otra cita.',
   },
   en: {
     VISIT_OUTCOMES_REQUIRED:
-      'Complete the appointment with the "complete" action and say what happened with each scheduled work.',
+      'Complete the appointment with the "Mark as completed" button and say what happened with each scheduled work.',
     VISIT_ALREADY_COMPLETED:
       'This appointment is already completed. To record more work, associate it to another appointment.',
   },
   ar: {
-    VISIT_OUTCOMES_REQUIRED: 'أكمل الموعد من خيار "إكمال" وحدد ما حدث مع كل عمل مجدول.',
+    VISIT_OUTCOMES_REQUIRED: 'أكمل الموعد بزر "تحديد كمكتمل" وحدد ما حدث مع كل عمل مجدول.',
     VISIT_ALREADY_COMPLETED: 'هذا الموعد مكتمل بالفعل. لتسجيل عمل إضافي، اربطه بموعد آخر.',
   },
 }
@@ -68,6 +73,15 @@ describe('visit-close refusals render localised (#729)', () => {
         expect(document.documentElement.lang).toBe(lng)
       })
     }
+  }
+
+  for (const lng of ['es', 'en', 'ar'] as const) {
+    it(`${lng}: VISIT_OUTCOMES_REQUIRED names the button, read from the ${lng} locale file`, () => {
+      const button = LOCALE_FILES[lng].appointments.markCompleted
+      expect(button.length).toBeGreaterThan(0)
+      expect(LOCALE_FILES[lng].appointments.errors.visitOutcomesRequired).toContain(button)
+      expect(EXPECTED[lng].VISIT_OUTCOMES_REQUIRED).toContain(button)
+    })
   }
 
   it('the six sentences are pairwise distinct (no locale falls back to another)', () => {
