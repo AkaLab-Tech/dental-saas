@@ -88,11 +88,16 @@ describe('report-cost-budget-overlap (#546)', () => {
     return res.body.data.id as string
   }
 
-  async function markDone(appointmentId: string, executedBudgetItemIds: string[], bearer = token) {
+  async function markDone(
+    appointmentId: string,
+    executedBudgetItemIds: string[],
+    bearer = token,
+    outcomes: { itemId: string; outcome: 'PENDING' | 'IN_PROGRESS' | 'EXECUTED' }[] = []
+  ) {
     const res = await api()
       .put(`/api/appointments/${appointmentId}/mark-done`)
       .set('Authorization', `Bearer ${bearer}`)
-      .send({ executedBudgetItemIds })
+      .send({ executedBudgetItemIds, outcomes })
     expect(res.status).toBe(200)
   }
 
@@ -265,14 +270,16 @@ describe('report-cost-budget-overlap (#546)', () => {
         { description: 'item-dual-c', unitPrice: 7 },
       ])
       const [a, b, c] = items
-      // a, b, c SCHEDULED on create; only a and b are confirmed as executed.
+      // a, b, c SCHEDULED on create; only a and b are confirmed as executed. c must
+      // still be answered at the close (#729), so it is stated IN_PROGRESS: its
+      // SCHEDULED link stays and it is not work done.
       const appointmentId = await createAppointment({
         patientId,
         doctorId,
         cost: 10,
         budgetItemIds: [a.id, b.id, c.id],
       })
-      await markDone(appointmentId, [a.id, b.id])
+      await markDone(appointmentId, [a.id, b.id], token, [{ itemId: c.id, outcome: 'IN_PROGRESS' }])
 
       const links = await prisma.budgetItemAppointment.findMany({
         where: { appointmentId, budgetItemId: a.id },

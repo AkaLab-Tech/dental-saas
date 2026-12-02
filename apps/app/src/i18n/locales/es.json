@@ -454,7 +454,6 @@
     "complete": {
       "title": "Completar cita",
       "itemsTitle": "Ítems de presupuesto asociados",
-      "executedLabel": "¿Se ejecutó en esta cita?",
       "alreadyExecuted": "Ya ejecutado",
       "notesLabel": "Notas",
       "confirm": "Marcar completada",
@@ -471,6 +470,8 @@
       "cannotUnmarkPaid": "No se puede desmarcar como pagada. Para revertir el pago, elimine la entrega correspondiente.",
       "exceedsBalance": "El monto del pago supera el saldo pendiente del paciente.",
       "paymentFailed": "No se pudo registrar la entrega asociada a la cita.",
+      "visitOutcomesRequired": "Cierra la cita con la acción \"completar\" e indica qué pasó con cada trabajo programado.",
+      "visitAlreadyCompleted": "Esta cita ya está completada. Para registrar más trabajo, asócialo a otra cita.",
       "unexpected": "Ocurrió un error inesperado. Intenta nuevamente."
     }
   },

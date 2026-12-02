@@ -29,10 +29,17 @@ export type BudgetAppointmentErrorCode =
   | 'ITEM_NOT_ELIGIBLE'
   | 'BUDGET_NOT_ASSOCIABLE'
   | 'ITEM_NOT_ASSOCIATED'
+  | 'VISIT_OUTCOMES_REQUIRED'
+  | 'VISIT_ALREADY_COMPLETED'
 
 export type AppointmentBudgetItemSummary = Prisma.BudgetItemGetPayload<{
   select: typeof BUDGET_ITEM_SUMMARY_SELECT
-}> & { roles: BudgetItemAppointmentRole[]; outcome: BudgetItemStatus | null; executedElsewhere: boolean }
+}> & {
+  roles: BudgetItemAppointmentRole[]
+  outcome: BudgetItemStatus | null
+  /** An EXECUTED link on any active appointment, this visit included. */
+  executedElsewhere: boolean
+}
 
 /** Internal control-flow error carrying a BudgetAppointmentErrorCode out of a $transaction rollback. */
 class BudgetAppointmentServiceError extends Error {
@@ -52,6 +59,23 @@ async function verifyAppointmentInTenant(
     select: { id: true },
   })
   return appointment !== null
+}
+
+/**
+ * The ids among `itemIds` that hold an EXECUTED link on an active appointment
+ * (any appointment, the one being edited included). The single definition of
+ * "already executed"; reads through the client it is given.
+ */
+export async function itemsExecutedOnActiveVisit(
+  db: Prisma.TransactionClient | typeof prisma,
+  itemIds: string[]
+): Promise<Set<string>> {
+  if (!itemIds.length) return new Set()
+  const links = await db.budgetItemAppointment.findMany({
+    where: { budgetItemId: { in: itemIds }, role: 'EXECUTED', appointment: { isActive: true } },
+    select: { budgetItemId: true },
+  })
+  return new Set(links.map((l) => l.budgetItemId))
 }
 
 /**
@@ -89,12 +113,9 @@ async function loadAppointmentBudgetItems(
     }
   }
 
-  // Same predicate as resolveVisitWork (visit-outcomes.ts): an EXECUTED link on an active appointment.
-  const executedLinks = await db.budgetItemAppointment.findMany({
-    where: { budgetItemId: { in: Array.from(byItem.keys()) }, role: 'EXECUTED', appointment: { isActive: true } },
-    select: { budgetItemId: true },
-  })
-  for (const { budgetItemId } of executedLinks) byItem.get(budgetItemId)!.executedElsewhere = true
+  for (const id of await itemsExecutedOnActiveVisit(db, Array.from(byItem.keys()))) {
+    byItem.get(id)!.executedElsewhere = true
+  }
 
   return Array.from(byItem.values()).sort((a, b) => a.order - b.order)
 }
@@ -103,14 +124,15 @@ async function loadAppointmentBudgetItems(
  * Replace-set the SCHEDULED budget-item associations for an appointment.
  *
  * - Items newly present in `itemIds`: must belong to an active budget in the
- *   same tenant and currently be PENDING or SCHEDULED; promoted to SCHEDULED
+ *   same tenant and currently be PENDING, SCHEDULED or IN_PROGRESS; promoted to SCHEDULED
  *   and linked with a role=SCHEDULED join row (upsert, so re-sending the same
  *   id is a no-op).
  * - Items previously SCHEDULED-linked to this appointment but absent from
- *   `itemIds`: the SCHEDULED join row is removed; the item reverts to
- *   PENDING only if it is still SCHEDULED (not IN_PROGRESS/EXECUTED/CANCELLED
- *   via some other path) and holds no EXECUTED join row anywhere — an
- *   executed item is never un-executed by unassociation.
+ *   `itemIds`: the SCHEDULED join row is removed; an item still SCHEDULED
+ *   (not EXECUTED/CANCELLED via some other path) with no EXECUTED join row
+ *   anywhere reverts to IN_PROGRESS when an active visit holds an IN_PROGRESS
+ *   outcome for it, else to PENDING — an executed item is never un-executed
+ *   by unassociation.
  *
  * All reads/writes run in one transaction; every budget touched by an
  * add or a remove gets its aggregates recalculated in the same transaction.

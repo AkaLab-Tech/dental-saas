@@ -211,6 +211,32 @@ describe('Task #729: mark-done is one transaction', () => {
     return { patientId, appointmentId, itemId }
   }
 
+  /** A visit with no scheduled work: the only visit a close with no outcomes may complete (#729). */
+  async function visitWithoutWork() {
+    patientSeq += 1
+    const patientId = (
+      await prisma.patient.create({
+        data: { tenantId, firstName: 'Fixture', lastName: `Tx${suffix}-${patientSeq}` },
+      })
+    ).id
+    const start = new Date()
+    start.setDate(start.getDate() + dayOffset++)
+    start.setHours(10, 0, 0, 0)
+    const created = await api()
+      .post('/api/appointments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        patientId,
+        doctorId,
+        startTime: start.toISOString(),
+        endTime: new Date(start.getTime() + 30 * 60 * 1000).toISOString(),
+      })
+    expect(created.status).toBe(201)
+    const appointmentId = created.body.data.id as string
+    expect(await prisma.budgetItemAppointment.count({ where: { appointmentId } })).toBe(0)
+    return { patientId, appointmentId }
+  }
+
   async function expectNothingPersisted(appointmentId: string, itemId: string) {
     const row = await prisma.appointment.findUniqueOrThrow({ where: { id: appointmentId } })
     expect(row.status).toBe('SCHEDULED')
@@ -298,7 +324,7 @@ describe('Task #729: mark-done is one transaction', () => {
   // --------------------------------------------------------------------------
 
   it('a plain mark-done (no executed items) opens no transaction, skips confirmation, and keeps its enriched response', async () => {
-    const { appointmentId } = await scheduledVisit()
+    const { appointmentId } = await visitWithoutWork()
     observe('real')
 
     const res = await put(`/api/appointments/${appointmentId}/mark-done`, { notes: 'plain' })
@@ -314,7 +340,7 @@ describe('Task #729: mark-done is one transaction', () => {
   })
 
   it('an empty executedBudgetItemIds list is the plain path too: no transaction', async () => {
-    const { appointmentId } = await scheduledVisit()
+    const { appointmentId } = await visitWithoutWork()
     observe('real')
 
     const res = await put(`/api/appointments/${appointmentId}/mark-done`, { executedBudgetItemIds: [] })

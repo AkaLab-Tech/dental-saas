@@ -529,6 +529,8 @@ const APPOINTMENT_ERROR_KEY_MAP: Record<string, string> = {
   CANNOT_UNMARK_PAID: 'appointments.errors.cannotUnmarkPaid',
   EXCEEDS_BALANCE: 'appointments.errors.exceedsBalance',
   PAYMENT_FAILED: 'appointments.errors.paymentFailed',
+  VISIT_OUTCOMES_REQUIRED: 'appointments.errors.visitOutcomesRequired',
+  VISIT_ALREADY_COMPLETED: 'appointments.errors.visitAlreadyCompleted',
 }
 
 // Use the language i18next actually resolved (saved preference in

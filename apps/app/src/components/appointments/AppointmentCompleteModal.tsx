@@ -151,25 +151,25 @@ export function AppointmentCompleteModal({
                 <div className="space-y-3">
                   <VisitWorkOutcomes items={scheduledItems} choices={choices} onChange={setChoices} />
                   {alreadyExecutedItems.length > 0 && (
-                <div className="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-56 overflow-y-auto">
-                  {alreadyExecutedItems.map((item) => (
-                    <div key={item.id} className="flex items-start gap-2 px-3 py-2 opacity-60">
-                      <input type="checkbox" checked disabled className="mt-0.5 w-4 h-4 text-gray-400 border-gray-300 rounded" />
-                      <span className="flex-1 min-w-0">
-                        <span className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-medium text-gray-700">{item.description}</span>
-                          <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 border-emerald-200">
-                            {t('appointments.complete.alreadyExecuted')}
+                    <div className="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-56 overflow-y-auto">
+                      {alreadyExecutedItems.map((item) => (
+                        <div key={item.id} className="flex items-start gap-2 px-3 py-2 opacity-60">
+                          <input type="checkbox" checked disabled className="mt-0.5 w-4 h-4 text-gray-400 border-gray-300 rounded" />
+                          <span className="flex-1 min-w-0">
+                            <span className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-medium text-gray-700">{item.description}</span>
+                              <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 border-emerald-200">
+                                {t('appointments.complete.alreadyExecuted')}
+                              </span>
+                            </span>
+                            <span className="block text-xs text-gray-500 mt-0.5">
+                              {item.toothNumber && `${t('budgets.items.toothNumber')}: ${item.toothNumber} · `}
+                              {formatCurrency(Number(item.totalPrice), currency)}
+                            </span>
                           </span>
-                        </span>
-                        <span className="block text-xs text-gray-500 mt-0.5">
-                          {item.toothNumber && `${t('budgets.items.toothNumber')}: ${item.toothNumber} · `}
-                          {formatCurrency(Number(item.totalPrice), currency)}
-                        </span>
-                      </span>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
                   )}
                 </div>
               )}
