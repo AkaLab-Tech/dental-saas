@@ -218,7 +218,6 @@ export function AppointmentFormModal({
     handleSubmit,
     reset,
     setValue,
-    getValues,
     watch,
     control,
     formState: { errors, isSubmitting, dirtyFields },
@@ -242,7 +241,15 @@ export function AppointmentFormModal({
   const watchedType = watch('type')
   const watchedStartTime = watch('startTime')
   const paidEntered = Number(watch('paidAmount')) > 0
-  const hasTypedCharge = Number(watch('cost')) > 0
+  // The cost input exists only for a visit with no work: work is billed by its
+  // budget items, and a stored cost is shown read-only instead (#629).
+  const visitHasWork =
+    selectedBudgetItemIds.length > 0 || budgetItems.some((item) => item.status === 'EXECUTED')
+  const showCostInput = !visitHasWork
+  // With the input hidden, the stored cost is still the visit's charge.
+  const hasTypedCharge = showCostInput
+    ? Number(watch('cost')) > 0
+    : Number(appointment?.cost ?? 0) > 0
   const hasItemCharge = !!executedSummary && executedSummary.cost > 0
   const chargeKnown = !executedLoading && !executedUnavailable
   const showPaidWithoutChargeWarning =
@@ -290,20 +297,6 @@ export function AppointmentFormModal({
   // whatever the user already typed/selected (patient, budget items) while
   // the doctors list was still loading.
   const resetIdentityRef = useRef<string | null>(null)
-  // The last cost figure the items prefill proposed (see the effect below).
-  const prefilledCostRef = useRef<string | null>(null)
-  // Armed only by the operator ticking/unticking an item in this session. The
-  // items of an appointment being edited load asynchronously AFTER the reset
-  // below, so a total above zero on its own cannot tell "the operator just
-  // associated items" from "this appointment already had items when it
-  // opened" - and a reopen is neither of task #590's triggers (associating
-  // items, or confirming them executed), so it must propose nothing.
-  const costPrefillArmedRef = useRef(false)
-  // True while the cost field is empty because the operator emptied it. The
-  // identity reset also writes '' into cost on every open, so emptiness alone
-  // cannot stand in for the gesture: this is set only from the input's own
-  // change event, which setValue (the prefill's own writes) never dispatches.
-  const costClearedByOperatorRef = useRef(false)
   const costInputRef = useRef<HTMLInputElement | null>(null)
 
   // Re-reads the input's live validity. A number input leaving badInput by
@@ -313,7 +306,6 @@ export function AppointmentFormModal({
   const syncCostBadInput = (input: HTMLInputElement): boolean => {
     const badInput = input.validity?.badInput ?? false
     setCostBadInput(badInput)
-    costClearedByOperatorRef.current = !badInput && input.value.trim() === ''
     return badInput
   }
 
@@ -326,11 +318,6 @@ export function AppointmentFormModal({
     const identity = appointment?.id ?? 'new'
     if (resetIdentityRef.current === identity) return
     resetIdentityRef.current = identity
-    // A reset discards whatever the cost prefill proposed for the previous
-    // identity, so its memory of its own proposal has to go with it.
-    prefilledCostRef.current = null
-    costPrefillArmedRef.current = false
-    costClearedByOperatorRef.current = false
     setCostBadInput(false)
 
     if (appointment) {
@@ -518,52 +505,7 @@ export function AppointmentFormModal({
     }
   }, [isOpen, watchedPatientId, isEditing, appointment, budgetsReloadKey])
 
-  // The items this appointment is about to charge: the operator's current
-  // selection plus the ones already confirmed executed here (shown
-  // checked+disabled below). Totalled in cents so a 3-item selection cannot
-  // land a sub-cent residue in the field.
-  const itemsChargeTotal =
-    budgetItems
-      .filter((item) => item.status === 'EXECUTED' || selectedBudgetItemIds.includes(item.id))
-      .reduce((cents, item) => cents + Math.round(Number(item.totalPrice) * 100), 0) / 100
-
-  // Task #590: the appointment's cost is the single charge for the visit, so
-  // associating items (or confirming them executed) PROPOSES their total in
-  // the cost field instead of billing them on their own. Three properties this
-  // effect must keep:
-  //   - it is a prefill, not a write: nothing reaches the appointment row
-  //     until the operator saves;
-  //   - it only ever fills an empty field or replaces its own last proposal,
-  //     so a figure the operator typed is never silently overwritten;
-  //   - a total that falls to 0 (the last item unlinked) leaves the field as
-  //     the operator last saw it — clearing a number someone typed is
-  //     indistinguishable from losing it;
-  //   - it needs an operator gesture (see costPrefillArmedRef): merely opening
-  //     an appointment that already has items proposes nothing, so a
-  //     historically costless visit cannot acquire a cost on an incidental
-  //     save.
-  useEffect(() => {
-    if (!isOpen) {
-      prefilledCostRef.current = null
-      costPrefillArmedRef.current = false
-      costClearedByOperatorRef.current = false
-      return
-    }
-    if (!costPrefillArmedRef.current) return
-    if (costClearedByOperatorRef.current) return
-    if (itemsChargeTotal <= 0) return
-    // Trailing zeros stripped: the number input shows "2500", not "2500.00".
-    const proposal = String(Number(itemsChargeTotal.toFixed(2)))
-    const current = getValues('cost')
-    if (current !== '' && current !== prefilledCostRef.current) return
-    prefilledCostRef.current = proposal
-    setValue('cost', proposal, { shouldValidate: true })
-  }, [isOpen, itemsChargeTotal, getValues, setValue])
-
   const toggleBudgetItem = (itemId: string) => {
-    // The only gesture that arms the cost prefill. Set before the state update
-    // so the effect keyed on the new total sees it on the very next render.
-    costPrefillArmedRef.current = true
     setSelectedBudgetItemIds((prev) =>
       prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
     )
@@ -612,9 +554,11 @@ export function AppointmentFormModal({
       endTime: endDateTime.toISOString(),
       type: data.type || undefined,
       notes: data.notes || undefined,
-      // Editing: an emptied field sends null so the API clears the stored cost;
+      // Absent (not null) when the input is hidden, so a stored cost is never
+      // cleared by omission and a figure typed before ticking work is dropped.
+      // With the input shown, an emptied field on edit sends null to clear it;
       // "0" is a truthy string and still sends the number 0.
-      cost: data.cost ? parseFloat(data.cost) : isEditing ? null : undefined,
+      ...(showCostInput && { cost: data.cost ? parseFloat(data.cost) : isEditing ? null : undefined }),
       // No default value + register()'s `disabled` excluding locked fields
       // from RHF's data means only an operator-typed amount is ever sent.
       paidAmount: data.paidAmount ? parseFloat(data.paidAmount) : undefined,
@@ -851,48 +795,59 @@ export function AppointmentFormModal({
 
               {/* Cost and Payment */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    {t('appointments.form.cost')} ($)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    {...costField}
-                    ref={(el) => {
-                      costInputRef.current = el
-                      costField.ref(el)
-                    }}
-                    onChange={(e) => {
-                      // Text the browser cannot parse as a number at all (a
-                      // lone "-", or a lone "," in an es-* locale) reaches this
-                      // handler as an empty value with badInput set. It is not
-                      // the deliberate clear of #685, so it must not arm it —
-                      // and the submit below refuses it (#713). An es-UY
-                      // "1.500,00" is explicitly NOT this case: it sanitizes to
-                      // 1.5 with badInput false and submits that figure, which
-                      // is the separate defect #726.
-                      syncCostBadInput(e.target)
-                      return costField.onChange(e)
-                    }}
-                    onInput={(e) => syncCostBadInput(e.currentTarget)}
-                    placeholder="0.00"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                  {costBadInput && (
-                    <p className="mt-1 text-sm text-red-600">
-                      {t('appointments.form.costInvalid')}
-                    </p>
-                  )}
-                  {itemsChargeTotal > 0 && (
+                {showCostInput ? (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      {t('appointments.form.cost')} ($)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      {...costField}
+                      ref={(el) => {
+                        costInputRef.current = el
+                        costField.ref(el)
+                      }}
+                      onChange={(e) => {
+                        // Text the browser cannot parse as a number at all (a
+                        // lone "-", or a lone "," in an es-* locale) reaches this
+                        // handler as an empty value with badInput set. The
+                        // submit below refuses it (#713). An es-UY
+                        // "1.500,00" is explicitly NOT this case: it sanitizes to
+                        // 1.5 with badInput false and submits that figure, which
+                        // is the separate defect #726.
+                        syncCostBadInput(e.target)
+                        return costField.onChange(e)
+                      }}
+                      onInput={(e) => syncCostBadInput(e.currentTarget)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                    {costBadInput && (
+                      <p className="mt-1 text-sm text-red-600">
+                        {t('appointments.form.costInvalid')}
+                      </p>
+                    )}
                     <p className="mt-1 text-xs text-gray-500">
-                      {t('appointments.form.costFromItemsHint', {
-                        total: formatCurrency(itemsChargeTotal, currency),
-                      })}
+                      {t('appointments.form.costWorkHint')}
                     </p>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  appointment?.cost != null && (
+                    <div>
+                      <span className="block text-sm font-medium text-gray-700 mb-1">
+                        {t('appointments.form.cost')}
+                      </span>
+                      <p className="text-sm text-gray-900">
+                        {formatCurrency(appointment.cost, currency)}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        {t('appointments.form.costRecordedHint')}
+                      </p>
+                    </div>
+                  )
+                )}
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -953,9 +908,11 @@ export function AppointmentFormModal({
                       outstanding: formatCurrency(executedSummary.outstanding, currency),
                     })}
                   </p>
-                  <p className="mt-1 text-xs text-gray-500">
-                    {t('appointments.budgetItems.executedChargeHint')}
-                  </p>
+                  {(appointment?.cost ?? 0) > 0 && (
+                    <p className="mt-1 text-xs text-gray-500">
+                      {t('appointments.budgetItems.executedChargeHint')}
+                    </p>
+                  )}
                 </div>
               )}
 

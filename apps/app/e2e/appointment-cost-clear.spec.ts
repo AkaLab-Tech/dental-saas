@@ -58,9 +58,16 @@ async function api(method: string, route: string, body?: unknown) {
 
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Tabs' })
 
-/** The cost input: its <label> is a sibling, not a wrapper, so no getByLabel. */
+/**
+ * The cost input: its <label> is a sibling, not a wrapper, so no getByLabel.
+ * Since #629 the input renders only on a visit with no work (nothing ticked, no
+ * EXECUTED item at this visit) and is labelled as the consultation charge. Both
+ * tests below build exactly such a visit: a cost and no budget items.
+ */
 const costField = (dialog: ReturnType<Page['getByRole']>) =>
-  dialog.locator('label', { hasText: /^Costo \(\$\)$/ }).locator('xpath=following-sibling::input[1]')
+  dialog
+    .locator('label', { hasText: /^Cobro de la consulta \(\$\)$/ })
+    .locator('xpath=following-sibling::input[1]')
 
 async function openCitas(page: Page) {
   await tabs(page).getByRole('button', { name: 'Citas' }).click()
