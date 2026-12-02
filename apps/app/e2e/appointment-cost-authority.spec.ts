@@ -19,8 +19,8 @@ const SHOTS = path.resolve(__dirname, '../../../.task-log/screenshots')
  * charge when the appointment it is executed on carries a cost above zero —
  * that appointment's cost is the charge for the visit. With no cost on the
  * appointment, the executed item bills exactly as it did before. The cost
- * field stays EDITABLE (the operator chose option B; the read-only variant
- * was withdrawn), so this spec asserts the field can still be typed into.
+ * field is no longer offered once the visit has work (#629): a stored cost is
+ * shown read-only, so the costed fixture below is seeded through the API.
  *
  * Why each surface gets its own stated expectation instead of one assertion
  * that the three agree: they are three distinct server code paths, so an
@@ -125,7 +125,7 @@ const patientCards = (page: Page) => page.locator('div.relative.w-52.rounded-lg'
 
 /** The cost input: its <label> is a sibling, not a wrapper, so no getByLabel. */
 const costField = (dialog: ReturnType<Page['getByRole']>) =>
-  dialog.locator('label', { hasText: /^Costo \(\$\)$/ }).locator('xpath=following-sibling::input[1]')
+  dialog.locator('label', { hasText: /^Cobro de la consulta \(\$\)$/ }).locator('xpath=following-sibling::input[1]')
 
 /** The card in the agenda list for the day headed "Hoy". */
 const todayAgendaCard = (page: Page, lastName: string) =>
@@ -136,8 +136,8 @@ const todayAgendaCard = (page: Page, lastName: string) =>
     .filter({ hasText: new RegExp(lastName) })
     .first()
 
-test.describe('Appointment cost is the single authority (#590)', () => {
-  test('costed visit: prefill -> retype -> save, then each of the three surfaces', async ({
+test.describe('Appointment cost is the single authority (#590, #629)', () => {
+  test('historical costed visit: the three surfaces and the read-only figure', async ({
     authedPage: page,
   }) => {
     const tag = `${Date.now()}`
@@ -146,83 +146,40 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     const { patientId, items } = await createPatientWithBudget(lastName, tag, [1500, 1000])
     expect(items).toHaveLength(2)
 
-    // ---------------------------------------------------------------- the walk
+    // The input is offered on a visit with no work and withdrawn once an item
+    // is ticked. This is the positive that keeps the absences below non-vacuous. It runs before
+    // the seeding because items already linked to a visit are not offered again.
     await openPatient(page, patientId, lastName)
     await openCitas(page)
     await page.getByRole('button', { name: /nueva cita/i }).click()
+    const newDialog = page.getByRole('dialog')
+    await expect(newDialog).toBeVisible()
+    await expect(costField(newDialog)).toHaveCount(1)
+    await expect(costField(newDialog)).toBeEditable()
+    await newDialog.getByRole('checkbox', { name: new RegExp(items[0].description) }).check()
+    await expect(costField(newDialog)).toHaveCount(0)
+    await page.screenshot({ path: `${SHOTS}/629-01-new-visit-with-work-no-cost-input.png`, fullPage: true })
+    await newDialog.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    await expect(newDialog).not.toBeVisible()
 
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toBeVisible()
-    const cost = costField(dialog)
-    await expect(cost).toHaveCount(1)
-    await expect(cost).toHaveValue('')
-    await expect(cost).toBeEditable()
+    // The input is retired (#629), so the historical shape (a visit carrying a
+    // cost AND executed budget work) can only come from the API, which still
+    // accepts `cost`. Nothing here depends on the removed prefill.
+    const start = new Date()
+    start.setHours(10, 0, 0, 0)
+    const end = new Date(start.getTime() + 30 * 60_000)
+    const appointment = await api('POST', '/appointments', {
+      patientId,
+      doctorId: doctor.id,
+      startTime: start.toISOString(),
+      endTime: end.toISOString(),
+      cost: 2000,
+      budgetItemIds: items.map((i) => i.id),
+    })
+    await api('PUT', `/appointments/${appointment.id}/mark-done`, {
+      executedBudgetItemIds: items.map((i) => i.id),
+    })
 
-    // Doctor is required to save. DoctorPicker is a combobox and its <label>
-    // does carry htmlFor, so getByLabel resolves it.
-    const doctorInput = dialog.getByLabel(/^Doctor/)
-    await doctorInput.click()
-    await doctorInput.fill(doctor.label)
-    await dialog.getByRole('option', { name: new RegExp(doctor.label) }).click()
-
-    // Step 1 — tick one item: the cost field prefills with its total.
-    const itemA = dialog.getByRole('checkbox', { name: new RegExp(items[0].description) })
-    const itemB = dialog.getByRole('checkbox', { name: new RegExp(items[1].description) })
-    const hint = dialog.getByText(/Ítems del presupuesto de esta cita/)
-    await itemA.check()
-    await expect(cost).toHaveValue('1500')
-    // Ticking the second replaces the prefill's OWN last proposal, 1500 -> 2500.
-    await itemB.check()
-    await expect(cost).toHaveValue('2500')
-    await expect(hint).toContainText(money(2500))
-    // #590 removed the amber duplication warning: with the cost superseding the
-    // items there is no double charge left to warn about, so no alert may fire.
-    await expect(dialog.getByRole('alert')).toHaveCount(0)
-    await page.screenshot({ path: `${SHOTS}/590-01-prefill-2500.png`, fullPage: true })
-
-    // Step 2 — type a different figure over the prefill.
-    await cost.fill('2000')
-    await expect(cost).toHaveValue('2000')
-    // The prefill must not reclaim a typed figure: toggling the items again
-    // moves the proposed total twice and the typed 2000 has to survive both.
-    await itemB.uncheck()
-    await expect(hint).toContainText(money(1500))
-    await expect(cost).toHaveValue('2000')
-    await itemB.check()
-    await expect(hint).toContainText(money(2500))
-    await expect(cost).toHaveValue('2000')
-    await page.screenshot({ path: `${SHOTS}/590-02-typed-2000-over-prefill.png`, fullPage: true })
-
-    // Step 3 — save, and read what actually went to the server.
-    const posted = page.waitForRequest(
-      (r) => r.method() === 'POST' && /\/api\/appointments$/.test(r.url())
-    )
-    await dialog.getByRole('button', { name: /crear cita/i }).click()
-    const payload = (await posted).postDataJSON()
-    console.log(`SAVED_PAYLOAD: cost=${payload.cost} items=${JSON.stringify(payload.budgetItemIds)}`)
-    expect(payload.cost).toBe(2000)
-    expect(payload.budgetItemIds).toEqual(expect.arrayContaining([items[0].id, items[1].id]))
-    expect(payload.budgetItemIds).toHaveLength(2)
-    await expect(dialog).not.toBeVisible()
-
-    // ------------------------------------------- confirm the items as EXECUTED
-    // Through the UI: the completion modal defaults every associated item ON.
-    await expect(patientCards(page)).toHaveCount(1)
-    await page.getByRole('button', { name: 'Opciones' }).click()
-    await page.getByRole('button', { name: /marcar completada/i }).click()
-    const completeDialog = page.getByRole('dialog')
-    await expect(completeDialog).toBeVisible()
-    await expect(completeDialog.getByText(/completar cita/i)).toBeVisible()
-    const outcomeSelects = completeDialog.getByRole('combobox')
-    await expect(outcomeSelects).toHaveCount(2)
-    for (const select of await outcomeSelects.all()) {
-      await select.selectOption({ label: 'Se terminó en esta cita' })
-    }
-    await completeDialog.getByRole('button', { name: /marcar completada/i }).click()
-    await expect(completeDialog).not.toBeVisible()
-
-    // The appointment this run created, read back by id from the API, so the
-    // figures below are anchored to a row we know is ours.
     const mine = (await api('GET', `/appointments/by-patient/${patientId}`)) as Array<{
       id: string
       cost: string | number | null
@@ -230,16 +187,12 @@ test.describe('Appointment cost is the single authority (#590)', () => {
       budgetItems?: { count: number; cost: number }
     }>
     expect(mine).toHaveLength(1)
-    console.log(
-      `API_APPOINTMENT: status=${mine[0].status} cost=${mine[0].cost} budgetItems=${JSON.stringify(
-        mine[0].budgetItems ?? null
-      )}`
-    )
+    expect(mine[0].id).toBe(appointment.id)
     expect(mine[0].status).toBe('COMPLETED')
     expect(Number(mine[0].cost)).toBe(2000)
     // The superseded items are not sent at all (see the SafeAppointment field
-    // comment): their absence is what the card reads below. The control test
-    // proves this endpoint does send the block when it is a charge.
+    // comment); the control test proves this endpoint sends the block when the
+    // items are the charge.
     expect(mine[0].budgetItems).toBeUndefined()
 
     // ------------------------------------------------------- SURFACE 1: the card
@@ -253,7 +206,7 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     await expect(appointmentCard).toContainText(money(2000))
     await expect(appointmentCard).not.toContainText(money(2500))
     await expect(page.getByText(/Ítems de presupuesto ejecutados en esta cita/)).toHaveCount(0)
-    await page.screenshot({ path: `${SHOTS}/590-03-surface1-appointment-card.png`, fullPage: true })
+    await page.screenshot({ path: `${SHOTS}/629-03-surface1-appointment-card.png`, fullPage: true })
 
     // ---------------------------------------- SURFACE 2: the patient statement
     // Expectation: debt 2,000.00 — the visit's cost, charged once. 2,500.00
@@ -274,7 +227,7 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     await expect(statement).toBeVisible()
     console.log(`SURFACE_2_STATEMENT: ${(await statement.innerText()).replace(/\n/g, ' | ')}`)
     await expect(statement).toContainText(money(2000))
-    await page.screenshot({ path: `${SHOTS}/590-04-surface2-patient-statement.png`, fullPage: true })
+    await page.screenshot({ path: `${SHOTS}/629-04-surface2-patient-statement.png`, fullPage: true })
 
     // ------------------------------------------- SURFACE 3: the day's agenda
     // Expectation: the card for today shows 2,000.00 and no second figure.
@@ -285,25 +238,25 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     console.log(`SURFACE_3_AGENDA: ${(await agendaCard.innerText()).replace(/\n/g, ' | ')}`)
     await expect(agendaCard).toContainText(money(2000))
     await expect(agendaCard).not.toContainText(money(2500))
-    await page.screenshot({ path: `${SHOTS}/590-05-surface3-day-agenda.png`, fullPage: true })
+    await page.screenshot({ path: `${SHOTS}/629-05-surface3-day-agenda.png`, fullPage: true })
 
-    // ------------------------- the field is still editable after the fact
-    // Option A (a read-only cost) was withdrawn: reopening the saved visit must
-    // show the typed 2000, the items' total as a hint, and an editable input.
+    // ------------------------- the form shows the stored cost read-only
+    // Reopening the saved visit: no input to type into, the recorded figure as
+    // text, and the hint that it is still billed.
     await openPatient(page, patientId, lastName)
     await openCitas(page)
     await page.getByRole('button', { name: 'Opciones' }).click()
     await page.getByRole('button', { name: /^Editar$/ }).click()
     const editDialog = page.getByRole('dialog')
     await expect(editDialog).toBeVisible()
-    const editCost = costField(editDialog)
-    await expect(editCost).toHaveValue('2000')
-    await expect(editCost).toBeEditable()
-    await expect(editDialog.getByText(/Ítems del presupuesto de esta cita/)).toContainText(
-      money(2500)
-    )
-    await page.screenshot({ path: `${SHOTS}/590-06-edit-form-keeps-2000.png`, fullPage: true })
-    console.log('EDIT_FORM: cost field holds 2000 and is editable; items hint shows 2,500.00')
+    await expect(editDialog.getByLabel(/^Doctor/)).toBeVisible()
+    await expect(costField(editDialog)).toHaveCount(0)
+    await expect(editDialog.locator('input[type="number"]')).toHaveCount(1) // paid amount only
+    const recorded = editDialog.locator('span', { hasText: /^Cobro de la consulta$/ }).locator('xpath=..')
+    await expect(recorded).toHaveCount(1)
+    await expect(recorded).toContainText(money(2000))
+    await expect(recorded).toContainText('Este cobro se registró antes y se sigue facturando.')
+    await page.screenshot({ path: `${SHOTS}/629-06-edit-form-read-only-cost.png`, fullPage: true })
   })
 
   test('control: with no cost on the visit, the executed items still bill', async ({
@@ -338,7 +291,7 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     await expect(executedLine).toBeVisible()
     await expect(executedLine).toContainText('2')
     await expect(executedLine).toContainText(money(2500))
-    await page.screenshot({ path: `${SHOTS}/590-07-control-card-items-bill.png`, fullPage: true })
+    await page.screenshot({ path: `${SHOTS}/629-07-control-card-items-bill.png`, fullPage: true })
 
     // Surface 2: the statement charges the items, 2,500.
     const header = page.getByTestId('patient-balance')
@@ -346,7 +299,7 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     await expect(header).not.toContainText('—')
     console.log(`CONTROL_SURFACE_2_HEADER: ${(await header.innerText()).replace(/\n/g, ' | ')}`)
     await expect(header).toContainText(money(2500))
-    await page.screenshot({ path: `${SHOTS}/590-08-control-statement-2500.png`, fullPage: true })
+    await page.screenshot({ path: `${SHOTS}/629-08-control-statement-2500.png`, fullPage: true })
 
     // Surface 3: the visit has no typed cost, so the agenda bills it by its
     // executed items, agreeing with the statement (2,500).
@@ -359,6 +312,6 @@ test.describe('Appointment cost is the single authority (#590)', () => {
     await expect(agendaExecutedLine).toBeVisible()
     await expect(agendaExecutedLine).toContainText('2')
     await expect(agendaExecutedLine).toContainText(money(2500))
-    await page.screenshot({ path: `${SHOTS}/590-09-control-agenda-no-cost.png`, fullPage: true })
+    await page.screenshot({ path: `${SHOTS}/629-09-control-agenda-no-cost.png`, fullPage: true })
   })
 })

@@ -28,9 +28,15 @@ test.describe('Budget ↔ Appointment integration (Story 5)', () => {
       // The "Ítems de presupuesto" section is only rendered once a patient is
       // selected; before that it must not be present. We assert the modal opened
       // cleanly and the section is not shown for an empty (no-patient) form.
-      await expect(
-        page.getByRole('dialog').getByText(/ítems de presupuesto/i)
-      ).toHaveCount(0)
+      // The match is the section's own title, exactly: a loose /ítems de
+      // presupuesto/i also matches the cost hint ("El trabajo se factura por sus
+      // ítems de presupuesto."), which a no-patient form does render (#629).
+      const dialog = page.getByRole('dialog')
+      // Vacuity: the hint that a loose match would catch is on screen, so the
+      // zero below is a statement about the section title and not about an
+      // empty dialog.
+      await expect(dialog.getByText('El trabajo se factura por sus ítems de presupuesto.')).toBeVisible()
+      await expect(dialog.getByText('Ítems de presupuesto', { exact: true })).toHaveCount(0)
     })
   })
 

@@ -153,7 +153,7 @@ async function openEdit(appointment: Appointment) {
 }
 
 function getCostInput() {
-  const container = screen.getByText('Costo ($)').parentElement
+  const container = screen.getByText('Cobro de la consulta ($)').parentElement
   if (!container) throw new Error('No cost container found')
   return within(container).getByRole('spinbutton') as HTMLInputElement
 }
