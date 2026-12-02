@@ -94,9 +94,13 @@ async function requiredVisitWork(
 /** Mark-done: the outcomes and legacy executed ids must cover every required work. */
 export async function checkVisitCloseCovered(
   db: Db,
+  tenantId: string,
   appointmentId: string,
   covered: string[]
 ): Promise<'VISIT_OUTCOMES_REQUIRED' | null> {
+  // Not an active visit of this tenant: markAppointmentDone answers NOT_FOUND / ALREADY_INACTIVE.
+  const visit = await db.appointment.count({ where: { id: appointmentId, tenantId, isActive: true } })
+  if (!visit) return null
   const coveredIds = new Set(covered)
   const required = await requiredVisitWork(db, appointmentId)
   return required.some((id) => !coveredIds.has(id)) ? 'VISIT_OUTCOMES_REQUIRED' : null

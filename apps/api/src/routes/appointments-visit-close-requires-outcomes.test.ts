@@ -15,7 +15,7 @@
  *   shared definition - work EXECUTED on an active visit is not required; on a deleted visit it is
  *   legacy ids - executedBudgetItemIds counts as an EXECUTED answer
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import { api } from '../test/http.js'
 import { prisma } from '@dental/database'
 import { hashPassword } from '../services/auth.service.js'
@@ -529,6 +529,129 @@ describe('Task #729: closing a visit requires an answer for every scheduled work
       expect(viaPut.body.error.code).toBe('VISIT_OUTCOMES_REQUIRED')
       expect((await visitRow(second)).status).not.toBe('COMPLETED')
       expect((await visitRow(third)).status).not.toBe('COMPLETED')
+    })
+  })
+
+  // ==========================================================================
+  // Tenant scoping and inactive visits: the close check must not leak state
+  // ==========================================================================
+  describe('close check is answered only for an active visit of the caller tenant', () => {
+    let otherTenantId = ''
+    const otherSuffix = `${suffix}-other`
+
+    afterEach(async () => {
+      if (!otherTenantId) return
+      await prisma.appointment.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.budget.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.patient.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.doctor.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.tenant.delete({ where: { id: otherTenantId } }).catch(() => {})
+      otherTenantId = ''
+    })
+
+    /** A visit of ANOTHER tenant with two unanswered scheduled works. Direct writes: the caller cannot build it. */
+    async function foreignScheduledVisit() {
+      const tenant = await prisma.tenant.create({
+        data: { name: 'Test Clinic Other', slug: `test-clinic-other-${otherSuffix}` },
+      })
+      otherTenantId = tenant.id
+      const otherDoctor = await prisma.doctor.create({
+        data: {
+          tenantId: otherTenantId,
+          firstName: 'Dr. Other',
+          lastName: 'Doctor',
+          email: `doctor-other-${otherSuffix}@test.com`,
+          specialty: 'General Dentistry',
+        },
+      })
+      const patient = await prisma.patient.create({
+        data: { tenantId: otherTenantId, firstName: 'Fixture', lastName: `Other${otherSuffix}` },
+      })
+      const budget = await prisma.budget.create({
+        data: { tenantId: otherTenantId, patientId: patient.id, status: 'APPROVED', isActive: true },
+      })
+      const items: string[] = []
+      for (const [i, price] of [2500, 1500].entries()) {
+        items.push(
+          (
+            await prisma.budgetItem.create({
+              data: {
+                budgetId: budget.id,
+                description: `other item ${i}`,
+                unitPrice: price,
+                totalPrice: price,
+                quantity: 1,
+                order: i,
+                status: 'SCHEDULED',
+              },
+            })
+          ).id
+        )
+      }
+      const { startTime, endTime } = slot()
+      const visit = await prisma.appointment.create({
+        data: {
+          tenantId: otherTenantId,
+          patientId: patient.id,
+          doctorId: otherDoctor.id,
+          startTime: new Date(startTime),
+          endTime: new Date(endTime),
+        },
+      })
+      for (const budgetItemId of items) {
+        await prisma.budgetItemAppointment.create({
+          data: { budgetItemId, appointmentId: visit.id, role: 'SCHEDULED' },
+        })
+      }
+      return { appointmentId: visit.id, items }
+    }
+
+    it("a bare mark-done on another tenant's visit with unanswered work answers 404 and writes nothing", async () => {
+      const { appointmentId, items } = await foreignScheduledVisit()
+      const rowBefore = await visitRow(appointmentId)
+      const linksBefore = await linksOf(appointmentId)
+      expect(linksBefore).toHaveLength(2)
+
+      const res = await put(`/api/appointments/${appointmentId}/mark-done`, {})
+
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('NOT_FOUND')
+      expect(await visitRow(appointmentId)).toEqual(rowBefore)
+      expect(await linksOf(appointmentId)).toEqual(linksBefore)
+      expect(await Promise.all(items.map(itemStatus))).toEqual(['SCHEDULED', 'SCHEDULED'])
+    })
+
+    it("the transaction branch (outcomes / legacy ids) on another tenant's visit answers 404 and writes nothing", async () => {
+      const { appointmentId, items } = await foreignScheduledVisit()
+      const rowBefore = await visitRow(appointmentId)
+      const linksBefore = await linksOf(appointmentId)
+
+      const viaOutcomes = await put(`/api/appointments/${appointmentId}/mark-done`, {
+        outcomes: [{ itemId: items[0], outcome: 'EXECUTED' }],
+      })
+      const viaLegacy = await put(`/api/appointments/${appointmentId}/mark-done`, {
+        executedBudgetItemIds: [items[0]],
+      })
+
+      expect(viaOutcomes.status).toBe(404)
+      expect(viaLegacy.status).toBe(404)
+      expect(await visitRow(appointmentId)).toEqual(rowBefore)
+      expect(await linksOf(appointmentId)).toEqual(linksBefore)
+      expect(await Promise.all(items.map(itemStatus))).toEqual(['SCHEDULED', 'SCHEDULED'])
+    })
+
+    it('a bare mark-done on a soft-deleted visit of the own tenant with unanswered work answers ALREADY_INACTIVE, not VISIT_OUTCOMES_REQUIRED', async () => {
+      const { appointmentId } = await scheduledVisit([2500, 1500])
+      // Direct write: the DELETE route also drops the scheduled links, and the case under
+      // test is a deleted visit that still holds them (e.g. restored data).
+      await prisma.appointment.update({ where: { id: appointmentId }, data: { isActive: false } })
+      expect(await linksOf(appointmentId)).toHaveLength(2)
+
+      const res = await put(`/api/appointments/${appointmentId}/mark-done`, {})
+
+      expect(res.body.error.code).toBe('ALREADY_INACTIVE')
+      expect(res.status).toBe(400)
+      expect((await visitRow(appointmentId)).status).not.toBe('COMPLETED')
     })
   })
 

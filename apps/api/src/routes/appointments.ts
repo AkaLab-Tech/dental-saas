@@ -675,7 +675,7 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
       let failure: { code: BudgetAppointmentErrorCode } | { result: typeof result } | undefined
       try {
         result = await prisma.$transaction(async (tx) => {
-          const uncovered = await checkVisitCloseCovered(tx, id, covered)
+          const uncovered = await checkVisitCloseCovered(tx, tenantId, id, covered)
           if (uncovered) {
             failure = { code: uncovered }
             throw new BudgetItemsRollback()
@@ -709,7 +709,7 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
         result = failure.result
       }
     } else {
-      const uncovered = await checkVisitCloseCovered(prisma, id, covered)
+      const uncovered = await checkVisitCloseCovered(prisma, tenantId, id, covered)
       if (uncovered) return sendBudgetItemsError(res, uncovered)
       result = await markAppointmentDone(tenantId, id, parse.data.notes)
     }
