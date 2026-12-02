@@ -28,7 +28,11 @@ import {
   carryExecutedLinksFromReplacedAppointment,
   type BudgetAppointmentErrorCode,
 } from '../services/budget-appointment.service.js'
-import { resolveVisitWork } from '../services/visit-outcomes.js'
+import {
+  resolveVisitWork,
+  checkVisitCloseCovered,
+  checkVisitWrite,
+} from '../services/visit-outcomes.js'
 import { recalculatePaidStatus } from '../services/payment.service.js'
 import { PdfService } from '../services/pdf.service.js'
 import { AppointmentReceiptPdf } from '../pdfs/AppointmentReceiptPdf.js'
@@ -142,6 +146,8 @@ function mapErrorCodeToStatus(code: string): number {
     case 'ITEM_NOT_ELIGIBLE':
     case 'BUDGET_NOT_ASSOCIABLE':
     case 'ITEM_NOT_ASSOCIATED':
+    case 'VISIT_OUTCOMES_REQUIRED':
+    case 'VISIT_ALREADY_COMPLETED':
       return 400
     default:
       return 400
@@ -457,6 +463,17 @@ appointmentsRouter.post('/', requireMinRole('CLINIC_ADMIN'), async (req, res, ne
 
     const userId = req.user!.profileUserId || req.user!.userId
 
+    const refused = await checkVisitWrite(
+      prisma,
+      tenantId,
+      appointmentData.patientId,
+      null,
+      null,
+      appointmentData.status,
+      budgetItemIds
+    )
+    if (refused) return sendBudgetItemsError(res, refused)
+
     const result = await createAppointment(tenantId, {
       ...appointmentData,
       createdBy: userId,
@@ -550,6 +567,23 @@ appointmentsRouter.put('/:id', requireMinRole('DOCTOR'), requireOwnership('appoi
 
     const userId = req.user!.profileUserId || req.user!.userId
 
+    const existing = await prisma.appointment.findFirst({
+      where: { id, tenantId },
+      select: { status: true, patientId: true },
+    })
+    if (existing) {
+      const refused = await checkVisitWrite(
+        prisma,
+        tenantId,
+        existing.patientId,
+        id,
+        existing.status,
+        appointmentData.status,
+        budgetItemIds
+      )
+      if (refused) return sendBudgetItemsError(res, refused)
+    }
+
     const result = await updateAppointment(tenantId, id, appointmentData, userId)
 
     if (result.error) {
@@ -630,6 +664,7 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
       if (!validation.success) return sendBudgetItemsError(res, validation.code)
     }
 
+    const covered = [...outcomes.map((o) => o.itemId), ...(executedBudgetItemIds ?? [])]
     const hasExecutedItems =
       (executedBudgetItemIds !== undefined && executedBudgetItemIds.length > 0) ||
       outcomes.length > 0
@@ -640,6 +675,11 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
       let failure: { code: BudgetAppointmentErrorCode } | { result: typeof result } | undefined
       try {
         result = await prisma.$transaction(async (tx) => {
+          const uncovered = await checkVisitCloseCovered(tx, id, covered)
+          if (uncovered) {
+            failure = { code: uncovered }
+            throw new BudgetItemsRollback()
+          }
           const done = await markAppointmentDone(tenantId, id, parse.data.notes, tx)
           if (done.error) {
             failure = { result: done }
@@ -669,6 +709,8 @@ appointmentsRouter.put('/:id/mark-done', requireMinRole('CLINIC_ADMIN'), async (
         result = failure.result
       }
     } else {
+      const uncovered = await checkVisitCloseCovered(prisma, id, covered)
+      if (uncovered) return sendBudgetItemsError(res, uncovered)
       result = await markAppointmentDone(tenantId, id, parse.data.notes)
     }
 

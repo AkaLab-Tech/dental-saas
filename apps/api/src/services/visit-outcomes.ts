@@ -1,7 +1,8 @@
-import { Prisma } from '@dental/database'
-import type { VisitOutcome } from '@dental/shared'
+import { Prisma, type prisma } from '@dental/database'
+import { isBudgetAssociable, type VisitOutcome } from '@dental/shared'
 import {
   confirmExecutedBudgetItems,
+  itemsExecutedOnActiveVisit,
   type BudgetAppointmentErrorCode,
 } from './budget-appointment.service.js'
 
@@ -40,12 +41,12 @@ export async function resolveVisitWork(
 
   await tx.$queryRaw`SELECT id FROM budget_items WHERE id IN (${Prisma.join(open)}) ORDER BY id FOR UPDATE`
 
+  if ((await itemsExecutedOnActiveVisit(tx, open)).size) {
+    return { success: false, code: 'ITEM_NOT_ELIGIBLE' }
+  }
+
   for (const itemId of open) {
     const outcome = byId.get(itemId)!
-    const executedElsewhere = await tx.budgetItemAppointment.count({
-      where: { budgetItemId: itemId, role: 'EXECUTED', appointment: { isActive: true } },
-    })
-    if (executedElsewhere) return { success: false, code: 'ITEM_NOT_ELIGIBLE' }
     await tx.budgetItemAppointment.update({
       where: {
         budgetItemId_appointmentId_role: { budgetItemId: itemId, appointmentId, role: 'SCHEDULED' },
@@ -61,4 +62,92 @@ export async function resolveVisitWork(
   if (!executed.length) return { success: true }
   const confirmed = await confirmExecutedBudgetItems(tenantId, appointmentId, executed, userId, tx)
   return confirmed.success ? { success: true } : confirmed
+}
+
+type Db = Prisma.TransactionClient | typeof prisma
+
+/**
+ * Work scheduled at a visit that still needs an outcome. `requested` is the
+ * request's replace-set (create/update); omitted, the visit's current SCHEDULED
+ * links stand in. Work already resolved on this visit or EXECUTED on an active
+ * visit is not required. Read-only.
+ */
+async function requiredVisitWork(
+  db: Db,
+  appointmentId: string | null,
+  requested?: string[]
+): Promise<string[]> {
+  const links = appointmentId
+    ? await db.budgetItemAppointment.findMany({
+        where: { appointmentId, role: 'SCHEDULED' },
+        select: { budgetItemId: true, outcome: true },
+      })
+    : []
+  const resolved = new Set(links.filter((l) => l.outcome).map((l) => l.budgetItemId))
+  const candidates = [
+    ...new Set(requested ?? links.filter((l) => !l.outcome).map((l) => l.budgetItemId)),
+  ].filter((id) => !resolved.has(id))
+  const executed = await itemsExecutedOnActiveVisit(db, candidates)
+  return candidates.filter((id) => !executed.has(id))
+}
+
+/** Mark-done: the outcomes and legacy executed ids must cover every required work. */
+export async function checkVisitCloseCovered(
+  db: Db,
+  appointmentId: string,
+  covered: string[]
+): Promise<'VISIT_OUTCOMES_REQUIRED' | null> {
+  const coveredIds = new Set(covered)
+  const required = await requiredVisitWork(db, appointmentId)
+  return required.some((id) => !coveredIds.has(id)) ? 'VISIT_OUTCOMES_REQUIRED' : null
+}
+
+/**
+ * Update/create pre-check, run before any write. Refuses a transition into
+ * COMPLETED with unresolved work, and new work on a visit that was already
+ * COMPLETED (removals and the unchanged set pass). On the transition the
+ * replace-set's new work must also be associable, so the later replace cannot
+ * refuse after the status was written.
+ */
+export async function checkVisitWrite(
+  db: Db,
+  tenantId: string,
+  patientId: string | undefined,
+  appointmentId: string | null,
+  existingStatus: string | null,
+  newStatus: string | undefined,
+  budgetItemIds: string[] | undefined
+): Promise<BudgetAppointmentErrorCode | null> {
+  if (existingStatus === 'COMPLETED' && appointmentId && budgetItemIds?.length) {
+    const current = await db.budgetItemAppointment.findMany({
+      where: { appointmentId, role: 'SCHEDULED' },
+      select: { budgetItemId: true },
+    })
+    const currentIds = new Set(current.map((l) => l.budgetItemId))
+    if (budgetItemIds.some((id) => !currentIds.has(id))) return 'VISIT_ALREADY_COMPLETED'
+  }
+  if (newStatus === 'COMPLETED' && existingStatus !== 'COMPLETED') {
+    if (budgetItemIds?.length) {
+      const current = appointmentId
+        ? await db.budgetItemAppointment.findMany({
+            where: { appointmentId, role: 'SCHEDULED' },
+            select: { budgetItemId: true },
+          })
+        : []
+      const currentIds = new Set(current.map((l) => l.budgetItemId))
+      const toAdd = [...new Set(budgetItemIds)].filter((id) => !currentIds.has(id))
+      const items = await db.budgetItem.findMany({
+        where: { id: { in: toAdd }, budget: { tenantId, patientId, isActive: true } },
+        select: { status: true, budget: { select: { status: true } } },
+      })
+      if (items.length !== toAdd.length) return 'ITEM_NOT_FOUND'
+      if (items.some((i) => !isBudgetAssociable(i.budget.status))) return 'BUDGET_NOT_ASSOCIABLE'
+      if (items.some((i) => !['PENDING', 'SCHEDULED', 'IN_PROGRESS'].includes(i.status))) {
+        return 'ITEM_NOT_ELIGIBLE'
+      }
+    }
+    const required = await requiredVisitWork(db, appointmentId, budgetItemIds)
+    if (required.length) return 'VISIT_OUTCOMES_REQUIRED'
+  }
+  return null
 }

@@ -3664,6 +3664,18 @@ describe('Appointments API', () => {
       })
     }
 
+    /**
+     * Give `itemId` an EXECUTED link on `appointmentId` without closing the visit,
+     * so a test can hold an executed item next to a still-SCHEDULED one (a close
+     * now needs an answer for every scheduled work, #729).
+     */
+    async function seedExecutedLink(appointmentId: string, itemId: string) {
+      await prisma.budgetItemAppointment.create({
+        data: { budgetItemId: itemId, appointmentId, role: 'EXECUTED' },
+      })
+      await prisma.budgetItem.update({ where: { id: itemId }, data: { status: 'EXECUTED' } })
+    }
+
     it('authoritative full-flow: APPROVED budget -> SCHEDULED on create -> PARTIAL after one execution -> COMPLETED after both', async () => {
       const budget = await createApprovedBudget(2)
       const [itemA, itemB] = budget.items
@@ -3689,11 +3701,12 @@ describe('Appointments API', () => {
       })
       expect(itemsAfterCreate.map((i) => i.status)).toEqual(['SCHEDULED', 'SCHEDULED'])
 
-      // Confirm only item A as executed at mark-done time.
+      // Confirm item A as executed at mark-done time; item B must be answered too
+      // (#729), so it is stated IN_PROGRESS.
       const markDoneRes = await api()
         .put(`/api/appointments/${apptId}/mark-done`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ executedBudgetItemIds: [itemA.id] })
+        .send({ executedBudgetItemIds: [itemA.id], outcomes: [{ itemId: itemB.id, outcome: 'IN_PROGRESS' }] })
 
       expect(markDoneRes.status).toBe(200)
       expect(markDoneRes.body.data.status).toBe('COMPLETED')
@@ -3701,7 +3714,7 @@ describe('Appointments API', () => {
       const itemAAfter = await prisma.budgetItem.findUnique({ where: { id: itemA.id } })
       const itemBAfter = await prisma.budgetItem.findUnique({ where: { id: itemB.id } })
       expect(itemAAfter?.status).toBe('EXECUTED')
-      expect(itemBAfter?.status).toBe('SCHEDULED')
+      expect(itemBAfter?.status).toBe('IN_PROGRESS')
 
       const itemALinks = await prisma.budgetItemAppointment.findMany({
         where: { budgetItemId: itemA.id, appointmentId: apptId },
@@ -3798,10 +3811,7 @@ describe('Appointments API', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ budgetItemIds: [itemA.id, itemB.id] })
       // Execute item A before clearing.
-      await api()
-        .put(`/api/appointments/${appt.id}/mark-done`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ executedBudgetItemIds: [itemA.id] })
+      await seedExecutedLink(appt.id, itemA.id)
 
       const res = await api()
         .put(`/api/appointments/${appt.id}`)
@@ -3844,10 +3854,7 @@ describe('Appointments API', () => {
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ budgetItemIds: [itemA.id, itemB.id] })
         // Execute item A before cancelling.
-        await api()
-          .put(`/api/appointments/${appt.id}/mark-done`)
-          .set('Authorization', `Bearer ${adminToken}`)
-          .send({ executedBudgetItemIds: [itemA.id] })
+        await seedExecutedLink(appt.id, itemA.id)
 
         const res = await api()
           .put(`/api/appointments/${appt.id}`)
@@ -3922,10 +3929,7 @@ describe('Appointments API', () => {
           .set('Authorization', `Bearer ${adminToken}`)
           .send({ budgetItemIds: [itemA.id, itemB.id] })
         // Execute item A before deleting.
-        await api()
-          .put(`/api/appointments/${appt.id}/mark-done`)
-          .set('Authorization', `Bearer ${adminToken}`)
-          .send({ executedBudgetItemIds: [itemA.id] })
+        await seedExecutedLink(appt.id, itemA.id)
 
         const res = await api()
           .delete(`/api/appointments/${appt.id}`)
@@ -3969,7 +3973,7 @@ describe('Appointments API', () => {
       })
     })
 
-    it('mark-done with an omitted executedBudgetItemIds leaves associated items SCHEDULED (no auto-execution)', async () => {
+    it('mark-done with an omitted executedBudgetItemIds is refused while work is scheduled (400 VISIT_OUTCOMES_REQUIRED, #729)', async () => {
       const budget = await createApprovedBudget(1)
       const [item] = budget.items
       const times = getFutureTime(1)
@@ -3994,13 +3998,15 @@ describe('Appointments API', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .send({})
 
-      expect(res.status).toBe(200)
-      expect(res.body.data.status).toBe('COMPLETED')
+      expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('VISIT_OUTCOMES_REQUIRED')
+      const appointment = await prisma.appointment.findUnique({ where: { id: appt.id } })
+      expect(appointment?.status).toBe('IN_PROGRESS')
       const itemAfter = await prisma.budgetItem.findUnique({ where: { id: item.id } })
       expect(itemAfter?.status).toBe('SCHEDULED')
     })
 
-    it('mark-done with executedBudgetItemIds=[] leaves associated items SCHEDULED (no auto-execution)', async () => {
+    it('mark-done with executedBudgetItemIds=[] is refused while work is scheduled (400 VISIT_OUTCOMES_REQUIRED, #729)', async () => {
       const budget = await createApprovedBudget(1)
       const [item] = budget.items
       const times = getFutureTime(1)
@@ -4024,7 +4030,10 @@ describe('Appointments API', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ executedBudgetItemIds: [] })
 
-      expect(res.status).toBe(200)
+      expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('VISIT_OUTCOMES_REQUIRED')
+      const appointment = await prisma.appointment.findUnique({ where: { id: appt.id } })
+      expect(appointment?.status).toBe('SCHEDULED')
       const itemAfter = await prisma.budgetItem.findUnique({ where: { id: item.id } })
       expect(itemAfter?.status).toBe('SCHEDULED')
     })
@@ -4081,7 +4090,7 @@ describe('Appointments API', () => {
       const res = await api()
         .put(`/api/appointments/${appt.id}/mark-done`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ executedBudgetItemIds: [itemA.id] })
+        .send({ executedBudgetItemIds: [itemA.id], outcomes: [{ itemId: itemB.id, outcome: 'IN_PROGRESS' }] })
 
       expect(res.status).toBe(200)
       expect(res.body.data.status).toBe('COMPLETED')
@@ -4092,7 +4101,7 @@ describe('Appointments API', () => {
       const itemAAfter = await prisma.budgetItem.findUnique({ where: { id: itemA.id } })
       const itemBAfter = await prisma.budgetItem.findUnique({ where: { id: itemB.id } })
       expect(itemAAfter?.status).toBe('EXECUTED')
-      expect(itemBAfter?.status).toBe('SCHEDULED')
+      expect(itemBAfter?.status).toBe('IN_PROGRESS')
     })
 
     it('associating an EXECUTED item via update is rejected (400 ITEM_NOT_ELIGIBLE)', async () => {

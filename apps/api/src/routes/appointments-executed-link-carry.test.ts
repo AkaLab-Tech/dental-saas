@@ -321,7 +321,13 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
       // U left SCHEDULED beside it.
       expect((await put(`/api/appointments/${appointmentId}`, { budgetItemIds: [itemA, itemU] })).status).toBe(200)
       expect(
-        (await put(`/api/appointments/${appointmentId}/mark-done`, { executedBudgetItemIds: [itemA] })).status
+        (
+          await put(`/api/appointments/${appointmentId}/mark-done`, {
+            executedBudgetItemIds: [itemA],
+            // U must be answered at the close (#729); PENDING keeps its SCHEDULED link.
+            outcomes: [{ itemId: itemU, outcome: 'PENDING' }],
+          })
+        ).status
       ).toBe(200)
 
       // PRE-STATE: A bills 5300 beside the 1700 visit; U holds a SCHEDULED link.
@@ -623,7 +629,13 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
         (await put(`/api/appointments/${predecessorId}`, { budgetItemIds: [itemIds[0], itemIds[1]] })).status
       ).toBe(200)
       expect(
-        (await put(`/api/appointments/${predecessorId}/mark-done`, { executedBudgetItemIds: [itemIds[0]] })).status
+        (
+          await put(`/api/appointments/${predecessorId}/mark-done`, {
+            executedBudgetItemIds: [itemIds[0]],
+            // The other work must be answered at the close (#729); PENDING keeps its SCHEDULED link.
+            outcomes: [{ itemId: itemIds[1], outcome: 'PENDING' }],
+          })
+        ).status
       ).toBe(200)
       await prisma.appointment.update({ where: { id: predecessorId }, data: { isActive: false } })
       // mark-done leaves A's SCHEDULED row beside its new EXECUTED row.

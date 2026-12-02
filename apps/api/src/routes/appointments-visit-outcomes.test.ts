@@ -1,6 +1,6 @@
 /**
  * Task #729, PR 3 of 7: persist the outcome stated for each work scheduled at a
- * visit (permissive: a close without `outcomes` still succeeds).
+ * visit (a close without `outcomes` is refused while work is scheduled since PR 6).
  *
  * Every state here is reached through the real routes: association is
  * `PUT /api/appointments/:id { budgetItemIds }`, resolution is `outcomes` on
@@ -309,12 +309,13 @@ describe('Task #729: persisted outcome of each work scheduled at a visit', () =>
       expect(await itemStatus(items[0])).toBe('SCHEDULED')
     })
 
-    it('a plain mark-done succeeds (permissive), leaves the item SCHEDULED, outcome null, no charge', async () => {
+    it('a plain mark-done is refused (400 VISIT_OUTCOMES_REQUIRED, #729): the visit stays open, the item SCHEDULED, outcome null, no charge', async () => {
       const { patientId, appointmentId, items } = await scheduledVisit([2500])
       const res = await put(`/api/appointments/${appointmentId}/mark-done`, { notes: 'sin resultados' })
-      expect(res.status).toBe(200)
-      expect(res.body.data.status).toBe('COMPLETED')
+      expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('VISIT_OUTCOMES_REQUIRED')
 
+      expect((await prisma.appointment.findUniqueOrThrow({ where: { id: appointmentId } })).status).not.toBe('COMPLETED')
       expect((await linkOf(appointmentId, items[0], 'SCHEDULED'))!.outcome).toBeNull()
       expect(await itemStatus(items[0])).toBe('SCHEDULED')
       expect(await executedLinkCount(appointmentId)).toBe(0)
@@ -322,7 +323,8 @@ describe('Task #729: persisted outcome of each work scheduled at a visit', () =>
     })
 
     it('the old executedBudgetItemIds close still executes and charges once, with the link outcome left null', async () => {
-      const { patientId, appointmentId, items } = await scheduledVisit([2500, 1500])
+      // One scheduled work: a legacy close must answer every scheduled work (#729).
+      const { patientId, appointmentId, items } = await scheduledVisit([2500])
       const res = await put(`/api/appointments/${appointmentId}/mark-done`, {
         executedBudgetItemIds: [items[0]],
       })
@@ -330,9 +332,7 @@ describe('Task #729: persisted outcome of each work scheduled at a visit', () =>
 
       expect(await executedLinkCount(appointmentId)).toBe(1)
       expect(await itemStatus(items[0])).toBe('EXECUTED')
-      expect(await itemStatus(items[1])).toBe('SCHEDULED')
       expect((await linkOf(appointmentId, items[0], 'SCHEDULED'))!.outcome).toBeNull()
-      expect((await linkOf(appointmentId, items[1], 'SCHEDULED'))!.outcome).toBeNull()
       expect((await balance(patientId)).totalDebt).toBe(2500)
     })
 
