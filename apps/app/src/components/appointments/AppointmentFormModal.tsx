@@ -246,7 +246,10 @@ export function AppointmentFormModal({
   const visitHasWork =
     selectedBudgetItemIds.length > 0 || budgetItems.some((item) => item.status === 'EXECUTED')
   const showCostInput = !visitHasWork
-  const hasTypedCharge = showCostInput && Number(watch('cost')) > 0
+  // With the input hidden, the stored cost is still the visit's charge.
+  const hasTypedCharge = showCostInput
+    ? Number(watch('cost')) > 0
+    : Number(appointment?.cost ?? 0) > 0
   const hasItemCharge = !!executedSummary && executedSummary.cost > 0
   const chargeKnown = !executedLoading && !executedUnavailable
   const showPaidWithoutChargeWarning =

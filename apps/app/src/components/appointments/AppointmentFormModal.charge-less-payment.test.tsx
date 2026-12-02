@@ -299,6 +299,44 @@ describe('AppointmentFormModal — payment typed on a charge-less visit (#717)',
     })
   })
 
+  describe('stored cost with the input hidden by a SCHEDULED link (#629)', () => {
+    it('cost 2500 + a SCHEDULED item linked + paidAmount typed -> absent: the stored cost still bills', async () => {
+      const item = {
+        id: 'item-1',
+        budgetId: 'budget-1',
+        description: 'Scheduled work',
+        toothNumber: null,
+        quantity: 1,
+        unitPrice: '100',
+        totalPrice: '100',
+        plannedAppointmentType: null,
+        status: 'SCHEDULED' as const,
+        notes: null,
+        order: 0,
+      }
+      listBudgetsByPatientMock.mockResolvedValue({
+        data: [
+          {
+            id: 'budget-1',
+            status: 'APPROVED',
+            items: [{ ...item, appointments: [] }],
+          },
+        ],
+        total: 1,
+      })
+      getAppointmentBudgetItemsMock.mockResolvedValue([{ ...item, roles: ['SCHEDULED'] }])
+
+      renderModal({ appointment: makeAppointment({ cost: 2500, budgetItems: undefined }) })
+      await waitForOptionsLoaded()
+      await screen.findByText('Scheduled work')
+      await waitFor(() => expect(screen.queryByText('Cobro de la consulta ($)')).not.toBeInTheDocument())
+
+      fireEvent.change(getPaidAmountInput(), { target: { value: '400' } })
+      expect(getPaidAmountInput().value).toBe('400')
+      expect(queryWarning()).not.toBeInTheDocument()
+    })
+  })
+
   // G5: vacuity.
   describe('G5 — vacuity: nothing typed, nothing shown', () => {
     it('cost: null with paidAmount empty -> no warning, default hint', async () => {
