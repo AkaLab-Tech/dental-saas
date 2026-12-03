@@ -12,7 +12,7 @@
 #
 # Environment (all optional unless noted):
 #   BACKUP_ENABLED          must be "true" or the daemon uploads nothing
-#   BACKUP_RCLONE_REMOTE    rclone destination, e.g. offsite:bucket/alveo (required to run)
+#   BACKUP_RCLONE_REMOTE    rclone destination, e.g. offsite:bucket, bucket root, no subfolder (required to run)
 #   BACKUP_HOUR_UTC         hour of the daily run (default 06)
 #   BACKUP_HEALTHCHECK_URL  dead-man's-switch base URL; /start, "" and /fail are pinged
 #   BACKUP_ALERT_EMAIL      recipient of failure emails (needs RESEND_API_KEY, EMAIL_FROM)

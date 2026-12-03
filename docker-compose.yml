@@ -184,7 +184,7 @@ services:
       PGDATABASE: ${POSTGRES_DB:-dental_preview}
       BACKUP_ENABLED: ${BACKUP_ENABLED:-}
       BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-06}
-      # rclone destination, e.g. offsite:<bucket>/alveo
+      # rclone destination: the bucket root, e.g. offsite:<bucket> (no subfolder)
       BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
       # Remote "offsite" is configured through rclone's environment variables.
       RCLONE_CONFIG_OFFSITE_TYPE: ${RCLONE_CONFIG_OFFSITE_TYPE:-}
