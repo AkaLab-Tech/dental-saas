@@ -101,6 +101,13 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    # journald keeps the log lines after Coolify removes the container on the next deploy.
+    # `docker logs` and Coolify's log view still work (Docker reads journald back).
+    # See docs/LOGS.md for host retention.
+    logging:
+      driver: journald
+      options:
+        tag: "alveodent-api"
     labels:
       # Tell Traefik which network to use for routing.
       # Without this, Traefik randomly picks between dental-network and coolify,

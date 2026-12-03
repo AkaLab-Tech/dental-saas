@@ -6,6 +6,8 @@
 
 **Última actualización:** 4 de Enero, 2026
 
+Logs de la API entre deploys (journald): ver [LOGS.md](LOGS.md).
+
 ---
 
 ## PRs de Fixes Aplicados
