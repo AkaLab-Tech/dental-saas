@@ -265,31 +265,9 @@ curl -X POST https://api.yourdomain.com/api/v1/admin/setup \
 
 #### PostgreSQL Backups
 
-**Daily backup script:**
-```bash
-#!/bin/bash
-# /opt/scripts/backup-database.sh
-
-DATE=$(date +%Y%m%d_%H%M%S)
-BACKUP_DIR="/var/backups/dental-saas"
-DATABASE_URL="postgresql://prod_user:password@localhost:5432/dental_prod"
-
-mkdir -p $BACKUP_DIR
-
-# Create backup
-pg_dump $DATABASE_URL | gzip > $BACKUP_DIR/dental_$DATE.sql.gz
-
-# Keep only last 30 days of backups
-find $BACKUP_DIR -name "dental_*.sql.gz" -mtime +30 -delete
-
-echo "Backup completed: dental_$DATE.sql.gz"
-```
-
-**Setup cron job:**
-```bash
-# Run daily at 2 AM
-0 2 * * * /opt/scripts/backup-database.sh >> /var/log/dental-backup.log 2>&1
-```
+PostgreSQL is backed up daily by the `db-backup` service in `docker-compose.yml`:
+a verified `pg_dump` uploaded to an off-site bucket, with failure alerts. Setup,
+retention, listing and the disaster-restore procedure are in [BACKUPS.md](./BACKUPS.md).
 
 #### Redis Backups
 
@@ -314,23 +292,14 @@ cp -r /var/lib/docker/volumes/dental-saas_redis_data /var/backups/redis/
 
 ### Manual Backup
 
-```bash
-# Backup database
-pg_dump $DATABASE_URL > backup_$(date +%Y%m%d).sql
-
-# Backup with compression
-pg_dump $DATABASE_URL | gzip > backup_$(date +%Y%m%d).sql.gz
-```
+For an on-demand backup, run the backup sidecar's `run-once` command; see
+[On-demand commands in BACKUPS.md](./BACKUPS.md#on-demand-commands).
 
 ### Restore Database
 
-```bash
-# From plain SQL file
-psql $DATABASE_URL < backup.sql
-
-# From gzipped file
-gunzip -c backup.sql.gz | psql $DATABASE_URL
-```
+Restore from a `.dump` taken by the sidecar, following the
+[disaster restore runbook in BACKUPS.md](./BACKUPS.md#disaster-restore).
+`scripts/restore-database.sh` restores a `.dump` (also `.sql` and `.sql.gz`).
 
 ---
 

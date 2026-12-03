@@ -170,6 +170,47 @@ services:
     # Coolify auto-generates Traefik routing labels and custom ones create
     # conflicting service definitions that cause gateway timeouts.
 
+  db-backup:
+    # Scheduled, verified, off-site database backups. See docs/BACKUPS.md.
+    # Does nothing unless BACKUP_ENABLED=true (set only in the production Coolify app),
+    # so preview deployments and local runs never upload anything.
+    build: ./docker/backup
+    restart: unless-stopped
+    environment:
+      PGHOST: dental-postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-dental_preview}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-preview_password_not_for_production}
+      PGDATABASE: ${POSTGRES_DB:-dental_preview}
+      BACKUP_ENABLED: ${BACKUP_ENABLED:-}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-06}
+      # rclone destination, e.g. offsite:<bucket>/alveo
+      BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
+      # Remote "offsite" is configured through rclone's environment variables.
+      RCLONE_CONFIG_OFFSITE_TYPE: ${RCLONE_CONFIG_OFFSITE_TYPE:-}
+      RCLONE_CONFIG_OFFSITE_PROVIDER: ${RCLONE_CONFIG_OFFSITE_PROVIDER:-}
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ${RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID:-}
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ${RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY:-}
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: ${RCLONE_CONFIG_OFFSITE_ENDPOINT:-}
+      RCLONE_CONFIG_OFFSITE_REGION: ${RCLONE_CONFIG_OFFSITE_REGION:-}
+      BACKUP_HEALTHCHECK_URL: ${BACKUP_HEALTHCHECK_URL:-}
+      BACKUP_ALERT_EMAIL: ${BACKUP_ALERT_EMAIL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Alveo System <onboarding@resend.dev>}
+    volumes:
+      - backup_state:/state
+    depends_on:
+      dental-postgres:
+        condition: service_healthy
+    networks:
+      - dental-network
+    # Unhealthy when BACKUP_ENABLED=true and the last successful run is older than 26 h.
+    healthcheck:
+      test: ["CMD", "/backup.sh", "healthcheck"]
+      interval: 5m
+      timeout: 10s
+      retries: 1
+
 networks:
   dental-network:
     driver: bridge
@@ -180,3 +221,4 @@ volumes:
   postgres_data:
   redis_data:
   uploads_data:
+  backup_state:

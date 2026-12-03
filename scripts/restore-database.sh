@@ -16,6 +16,7 @@ if [ $# -eq 0 ]; then
     echo "Usage: DATABASE_URL=postgresql://user:pass@host:5432/db $0 <backup-file>"
     echo ""
     echo "Examples:"
+    echo "  $0 alveo-20261203T060000Z.dump        # custom-format dump from docs/BACKUPS.md"
     echo "  $0 /var/backups/dental-saas/dental_20260127_120000.sql.gz"
     echo "  $0 backup.sql"
     exit 1
@@ -51,7 +52,15 @@ fi
 echo -e "${YELLOW}Starting database restore...${NC}"
 
 # Restore based on file extension
-if [[ "$BACKUP_FILE" == *.gz ]]; then
+if [[ "$BACKUP_FILE" == *.dump ]]; then
+    echo "Restoring from custom-format dump (pg_restore)..."
+    if pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" "$BACKUP_FILE"; then
+        echo -e "${GREEN}✓ Database restored successfully${NC}"
+    else
+        echo -e "${RED}✗ Restore failed${NC}"
+        exit 1
+    fi
+elif [[ "$BACKUP_FILE" == *.gz ]]; then
     echo "Decompressing and restoring from gzipped backup..."
     if gunzip -c "$BACKUP_FILE" | psql "$DATABASE_URL" > /dev/null 2>&1; then
         echo -e "${GREEN}✓ Database restored successfully${NC}"

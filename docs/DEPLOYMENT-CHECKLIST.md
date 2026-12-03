@@ -212,25 +212,12 @@ For each service:
 
 ### 18. Backup Configuration
 
-- [ ] Configure automated database backups:
-  ```bash
-  # SSH into server
-  ssh root@your-server-ip
-
-  # Create backup script
-  nano /opt/scripts/backup-dental.sh
-  # Paste backup script from scripts/backup-database.sh
-
-  # Make executable
-  chmod +x /opt/scripts/backup-dental.sh
-
-  # Add to crontab (daily at 2 AM)
-  crontab -e
-  # Add: 0 2 * * * /opt/scripts/backup-dental.sh
-  ```
-- [ ] Test backup script manually
-- [ ] Verify backups are being created
-- [ ] Document restore procedure
+- [ ] Enable the `db-backup` service: set the `BACKUP_*` and `RCLONE_CONFIG_OFFSITE_*` variables in Coolify as described in [BACKUPS.md](./BACKUPS.md)
+- [ ] Set bucket lifecycle rules (`daily/` 35 days, `monthly/` 12 months)
+- [ ] Run `docker compose exec db-backup /backup.sh run-once` and confirm the dump and `.counts.tsv` land in the bucket
+- [ ] Run `docker compose exec db-backup /backup.sh verify-latest` against the bucket
+- [ ] Confirm the dead-man's-switch check and the failure email fire
+- [ ] Practise the restore procedure from BACKUPS.md on a scratch database
 
 ### 19. Performance Optimization
 
