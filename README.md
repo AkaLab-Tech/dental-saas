@@ -328,8 +328,8 @@ docker compose build                               # Build prod images
 docker compose up -d                               # Start prod stack
 
 # Backup & Restore
-DATABASE_URL=<url> ./scripts/backup-database.sh          # Backup database
-DATABASE_URL=<url> ./scripts/restore-database.sh <file>  # Restore from backup
+# Backups run daily in the db-backup service (see docs/BACKUPS.md)
+DATABASE_URL=<url> ./scripts/restore-database.sh <file>  # Restore a .dump, .sql or .sql.gz backup
 
 # Environment Validation
 ./scripts/validate-env.sh [env-file]                     # Validate environment variables
