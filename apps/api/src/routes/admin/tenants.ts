@@ -287,8 +287,32 @@ tenantsRouter.delete('/:id', async (req, res, next) => {
       })
     }
 
-    // Delete tenant (cascades to related data)
-    await prisma.tenant.delete({ where: { id } })
+    // Delete tenant (cascades to related data) and purge its audit trail in the
+    // same transaction. budget_items / budget_item_appointments carry no tenantId,
+    // so their audit rows are reached through the purged parent rows; the purge
+    // must run after the delete so the cascade's own audit rows are included.
+    await prisma.$transaction(async (tx) => {
+      await tx.tenant.delete({ where: { id } })
+      await tx.$executeRaw`
+        DELETE FROM audit_log
+        WHERE "tableName" = 'budget_item_appointments'
+          AND "oldRow"->>'budgetItemId' IN (
+            SELECT "rowId" FROM audit_log
+            WHERE "tableName" = 'budget_items'
+              AND "oldRow"->>'budgetId' IN (
+                SELECT "rowId" FROM audit_log
+                WHERE "tableName" = 'budgets' AND "tenantId" = ${id}
+              )
+          )`
+      await tx.$executeRaw`
+        DELETE FROM audit_log
+        WHERE "tableName" = 'budget_items'
+          AND "oldRow"->>'budgetId' IN (
+            SELECT "rowId" FROM audit_log
+            WHERE "tableName" = 'budgets' AND "tenantId" = ${id}
+          )`
+      await tx.$executeRaw`DELETE FROM audit_log WHERE "tenantId" = ${id}`
+    })
 
     res.json({
       success: true,

@@ -104,6 +104,14 @@ backup image, and periodically (for example monthly).
    For a `.dump` the script runs `pg_restore --clean --if-exists --no-owner`.
 5. Drop the scratch database: `dropdb -h <host> -U <user> alveo_scratch`.
 
+## Audit trail
+
+`audit_log` (see [AUDIT-LOG.md](AUDIT-LOG.md)) lives in `public`, so `pg_dump` and
+the `.counts.tsv` manifest carry it with no change to `docker/backup/backup.sh`.
+`pg_restore` creates triggers after loading data, so a restore writes no audit
+rows. An edit during the dump window now also trips the existing "production moved
+during dump" retry, which is harmless at 06 UTC.
+
 ## Hostinger snapshot status
 
 Checked 2026-12-03 in hPanel (VPS → Snapshots & Backups):
