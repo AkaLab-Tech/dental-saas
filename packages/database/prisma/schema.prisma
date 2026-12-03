@@ -853,3 +853,38 @@ model Attachment {
   @@index([entityId])
   @@map("attachments")
 }
+
+// ============================================================================
+// AUDIT LOG
+// ============================================================================
+// Filled by the audit_row_change() Postgres trigger (see the audit_log
+// migration), never by application code. Holds the prior state of rows that
+// were updated or deleted. No relations on purpose: rows must outlive the
+// records they describe.
+
+enum AuditOperation {
+  UPDATE
+  DELETE
+}
+
+model AuditLog {
+  id              BigInt         @id @default(autoincrement())
+  tableName       String
+  rowId           String
+  operation       AuditOperation
+  /// Full to_jsonb(OLD) of the row before the change
+  oldRow          Json
+  /// Columns whose value changed (empty for DELETE); updatedAt is ignored
+  changedColumns  String[]
+  tenantId        String?
+  /// txid_current() of the writing transaction; groups FK cascades
+  transactionId   BigInt
+  dbUser          String
+  applicationName String?
+  occurredAt      DateTime       @default(now())
+
+  @@index([tableName, rowId])
+  @@index([tenantId, occurredAt])
+  @@index([transactionId])
+  @@map("audit_log")
+}
