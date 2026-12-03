@@ -37,7 +37,7 @@ Set these on the production application only:
 | Variable | Purpose |
 | --- | --- |
 | `BACKUP_ENABLED` | `true` to turn backups on |
-| `BACKUP_RCLONE_REMOTE` | destination, e.g. `offsite:<bucket>/alveo` |
+| `BACKUP_RCLONE_REMOTE` | destination: the bucket root, e.g. `offsite:<bucket>`. Do not add a subfolder: the script writes `daily/` and `monthly/` under it, and the lifecycle rules match those prefixes at the bucket root, so `offsite:<bucket>/alveo` would leave every object unexpired |
 | `RCLONE_CONFIG_OFFSITE_TYPE` | `s3` |
 | `RCLONE_CONFIG_OFFSITE_PROVIDER` | provider, e.g. `Cloudflare`, `Backblaze`, `Other` |
 | `RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID` / `..._SECRET_ACCESS_KEY` | bucket credentials (write and list only) |
@@ -59,7 +59,7 @@ email and the dead-man's-switch alert both arrive.
 ## Listing backups
 
 ```bash
-# <remote> is the value of BACKUP_RCLONE_REMOTE, e.g. offsite:<bucket>/alveo
+# <remote> is the value of BACKUP_RCLONE_REMOTE, e.g. offsite:<bucket>
 docker compose exec db-backup rclone ls <remote>/daily
 docker compose exec db-backup rclone ls <remote>/monthly
 ```
@@ -106,10 +106,17 @@ backup image, and periodically (for example monthly).
 
 ## Hostinger snapshot status
 
-<!-- OPERATOR TO FILL IN: is the Hostinger VPS snapshot / backup option enabled? -->
-Status: **not yet recorded** (operator to fill in: enabled or not, frequency, retention,
-date checked). A VPS snapshot is a second layer, not a replacement for the verified
-database dumps above.
+Checked 2026-12-03 in hPanel (VPS → Snapshots & Backups):
+
+- Auto-backups: **enabled, weekly**. Hostinger keeps the latest two; on the check date
+  they were 2026-11-29 and 2026-11-22. They are stored in another location (Brazil).
+- Restoring one replaces the whole VPS and takes about 3 h; it also brings back
+  everything since that image was taken, so up to a week of data is lost.
+- Daily Hostinger backups are a paid upgrade and were **not** enabled: the database is
+  already covered daily by the verified dumps above.
+
+A VPS backup is a second layer for the server itself (Coolify and its configuration),
+not a replacement for the verified database dumps.
 
 ## Local testing
 
