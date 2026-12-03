@@ -42,6 +42,7 @@ Set these on the production application only:
 | `RCLONE_CONFIG_OFFSITE_PROVIDER` | provider, e.g. `Cloudflare`, `Backblaze`, `Other` |
 | `RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID` / `..._SECRET_ACCESS_KEY` | bucket credentials (write and list only) |
 | `RCLONE_CONFIG_OFFSITE_ENDPOINT` / `..._REGION` | as the provider requires |
+| `RCLONE_CONFIG_OFFSITE_NO_CHECK_BUCKET` | `true` when the token is scoped to a single bucket (e.g. Cloudflare R2); otherwise rclone tries to check or create the bucket, gets 403, and every upload fails |
 | `BACKUP_HEALTHCHECK_URL` | dead-man's-switch check URL (healthchecks.io style) |
 | `BACKUP_ALERT_EMAIL` | who gets the failure email (uses `RESEND_API_KEY` and `EMAIL_FROM`) |
 | `BACKUP_HOUR_UTC` | optional, default `06` |
