@@ -110,8 +110,9 @@ Checked 2026-12-03 in hPanel (VPS → Snapshots & Backups):
 
 - Auto-backups: **enabled, weekly**. Hostinger keeps the latest two; on the check date
   they were 2026-11-29 and 2026-11-22. They are stored in another location (Brazil).
-- Restoring one replaces the whole VPS and takes about 3 h; it also brings back
-  everything since that image was taken, so up to a week of data is lost.
+- Restoring one replaces the whole VPS and takes about 3 h; it rolls the VPS back to
+  the moment the image was taken, so everything written after it (up to a week) is
+  lost unless it is recovered from the daily database dumps.
 - Daily Hostinger backups are a paid upgrade and were **not** enabled: the database is
   already covered daily by the verified dumps above.
 
