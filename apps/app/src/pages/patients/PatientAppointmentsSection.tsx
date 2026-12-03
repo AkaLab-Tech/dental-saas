@@ -715,9 +715,10 @@ export function PatientAppointmentsSection({
         isOpen={!!appointmentToComplete}
         appointmentId={appointmentToComplete?.id ?? null}
         onClose={() => setAppointmentToComplete(null)}
-        onCompleted={() => {
+        onCompleted={async () => {
           setAppointmentToComplete(null)
-          fetchAppointments()
+          await fetchAppointments()
+          onPaymentsChange?.()
         }}
       />
     </div>

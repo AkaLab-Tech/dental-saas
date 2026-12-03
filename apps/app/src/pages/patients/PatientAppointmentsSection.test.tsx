@@ -787,6 +787,28 @@ describe('PatientAppointmentsSection', () => {
       expect(mockGetAppointmentsByPatient).toHaveBeenCalledTimes(2)
     })
 
+    it('calls onPaymentsChange once after the completion modal reports success (#748)', async () => {
+      mockGetAppointmentsByPatient.mockResolvedValue([upcomingAppointment])
+      const onPaymentsChange = vi.fn()
+
+      renderSection({ onPaymentsChange })
+
+      await waitFor(() => {
+        expect(screen.getByText('Limpieza')).toBeInTheDocument()
+      })
+
+      fireEvent.click(screen.getByLabelText('common.options'))
+      fireEvent.click(screen.getByText('appointments.markCompleted'))
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('Confirmar completar'))
+      })
+
+      await waitFor(() => {
+        expect(onPaymentsChange).toHaveBeenCalledTimes(1)
+      })
+    })
+
     it('shows confirmation dialog when cancelling', async () => {
       renderSection()
 
