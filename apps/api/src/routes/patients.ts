@@ -852,7 +852,33 @@ patientsRouter.get(
         return
       }
 
-      res.json({ success: true, data: result.data })
+      const { data: budgets } = await listBudgetsByPatient(tenantId, id, { limit: 1000 })
+      const treatmentsInProgress = budgets
+        .filter(
+          ({ status, money, items }) =>
+            status !== 'DRAFT' &&
+            status !== 'COMPLETED' &&
+            status !== 'CANCELLED' &&
+            money.leftToPay > 0 &&
+            (money.paidOnAccount > 0 ||
+              status === 'PARTIAL' ||
+              items.some((i) => i.status === 'IN_PROGRESS' || i.status === 'EXECUTED'))
+        )
+        .map(({ id: budgetId, createdAt, money }) => ({
+          budgetId,
+          createdAt,
+          total: money.total,
+          paidOnAccount: money.paidOnAccount,
+          leftToPay: money.leftToPay,
+        }))
+
+      res.json({
+        success: true,
+        data:
+          treatmentsInProgress.length > 0
+            ? { ...result.data, treatmentsInProgress }
+            : result.data,
+      })
     } catch (e) {
       next(e)
     }

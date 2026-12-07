@@ -487,6 +487,12 @@ describe('Task #529: advances reserved to a budget (real routes)', () => {
         totalBilled: 5500,
         totalPaid: 30500,
         advancesTotal: 30500,
+        // #757 part 2: a budget with one item executed is a treatment in
+        // progress (5,500 covered of 14,500), so the statement now names it.
+        // This is the only key added to the pre-#529 shape.
+        treatmentsInProgress: [
+          expect.objectContaining({ total: 14500, paidOnAccount: 5500, leftToPay: 9000 }),
+        ],
       })
       expect('reservedAdvances' in unreserved).toBe(false)
       // #571: advancesHeld is emitted under exactly the same condition, so the
@@ -501,11 +507,13 @@ describe('Task #529: advances reserved to a budget (real routes)', () => {
         reservedAdvances: undefined,
         advancesHeld: undefined,
         advancesCredit: undefined,
+        treatmentsInProgress: undefined,
       }).toEqual({
         ...unreserved,
         reservedAdvances: undefined,
         advancesHeld: undefined,
         advancesCredit: undefined,
+        treatmentsInProgress: undefined,
       })
       // ... and the 17000 still held for the budget is the ONLY difference.
       expect(reserved.advancesCredit).toBe(unreserved.advancesCredit - 17000)

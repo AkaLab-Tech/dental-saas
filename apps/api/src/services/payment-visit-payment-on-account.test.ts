@@ -16,9 +16,9 @@ import { createVisitPaymentFixture, type VisitPaymentFixture } from '../test/vis
 
 /**
  * Task #757 (PR 1), VISIT_PAYMENT_ON_ACCOUNT: getVisitPaymentReservations and
- * mergeVisitPaymentReservations. The rule is derived at read time and not wired
- * into any reader yet, so the last block pins that every reader still returns
- * the pre-#757 figures for the same fixtures.
+ * mergeVisitPaymentReservations. The rule is derived at read time and, since
+ * part 2, wired into every reader through getBudgetReservations; the last
+ * blocks pin the outcome filter (amendment 4) and the reader figures.
  */
 
 const reservationOf = (
@@ -76,7 +76,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const budgetId = await fx.budget(patientId)
       const itemId = await fx.item(budgetId, 900)
       const visit = await fx.appointment(patientId, 4, 0)
-      await fx.link(itemId, visit, 'SCHEDULED')
+      await fx.link(itemId, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 250, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(reservationOf(result, patientId)!.get(budgetId)).toEqual({ amount: 250, open: true })
@@ -89,7 +89,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const budgetId = await fx.budget(patientId)
       const itemId = await fx.item(budgetId, 5000)
       const visit = await fx.appointment(patientId, 5, 300)
-      await fx.link(itemId, visit, 'SCHEDULED')
+      await fx.link(itemId, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 300, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(result.byPatient.size).toBe(0)
@@ -103,7 +103,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const next = await fx.item(budgetId, 900)
       const visit = await fx.appointment(patientId, 6, null)
       await fx.link(done, visit, 'EXECUTED')
-      await fx.link(next, visit, 'SCHEDULED')
+      await fx.link(next, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 400, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(result.byPatient.size).toBe(0)
@@ -117,7 +117,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const next = await fx.item(budgetId, 900)
       const visit = await fx.appointment(patientId, 7, null)
       await fx.link(free, visit, 'EXECUTED')
-      await fx.link(next, visit, 'SCHEDULED')
+      await fx.link(next, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 120, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(reservationOf(result, patientId)!.get(budgetId)).toEqual({ amount: 120, open: true })
@@ -131,7 +131,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const next = await fx.item(live, 900)
       const visit = await fx.appointment(patientId, 8, null)
       await fx.link(deadItem, visit, 'EXECUTED')
-      await fx.link(next, visit, 'SCHEDULED')
+      await fx.link(next, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 90, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(reservationOf(result, patientId)!.get(live)).toEqual({ amount: 90, open: true })
@@ -146,8 +146,8 @@ describe('getVisitPaymentReservations (#757)', () => {
       const i1 = await fx.item(b1, 1000)
       const i2 = await fx.item(b2, 2000)
       const visit = await fx.appointment(patientId, 9, null)
-      await fx.link(i1, visit, 'SCHEDULED')
-      await fx.link(i2, visit, 'SCHEDULED')
+      await fx.link(i1, visit, 'SCHEDULED', 'IN_PROGRESS')
+      await fx.link(i2, visit, 'SCHEDULED', 'IN_PROGRESS')
       const p1 = await fx.payment(patientId, 300, { kind: 'APPOINTMENT', appointmentId: visit })
       const p2 = await fx.payment(patientId, 200.5, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
@@ -170,8 +170,8 @@ describe('getVisitPaymentReservations (#757)', () => {
       const i1 = await fx.item(b1, 1000)
       const i2 = await fx.item(b2, 2000, 'CANCELLED')
       const visit = await fx.appointment(patientId, 10, null)
-      await fx.link(i1, visit, 'SCHEDULED')
-      await fx.link(i2, visit, 'SCHEDULED')
+      await fx.link(i1, visit, 'SCHEDULED', 'IN_PROGRESS')
+      await fx.link(i2, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 75, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(reservationOf(result, patientId)!.get(b1)).toEqual({ amount: 75, open: true })
@@ -187,8 +187,8 @@ describe('getVisitPaymentReservations (#757)', () => {
       const i1 = await fx.item(b1, 1000)
       const i2 = await fx.item(b2, 2000)
       const visit = await fx.appointment(patientId, 11, null, { status: 'CANCELLED' })
-      await fx.link(i1, visit, 'SCHEDULED')
-      await fx.link(i2, visit, 'SCHEDULED')
+      await fx.link(i1, visit, 'SCHEDULED', 'IN_PROGRESS')
+      await fx.link(i2, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 400, { kind: 'ADVANCE', appointmentId: visit, note: 'Adelanto (cita cancelada)' })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(result.byPatient.size).toBe(0)
@@ -200,7 +200,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const b1 = await fx.budget(patientId)
       const i1 = await fx.item(b1, 1000)
       const visit = await fx.appointment(patientId, 12, null, { status: 'CANCELLED' })
-      await fx.link(i1, visit, 'SCHEDULED')
+      await fx.link(i1, visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 400, { kind: 'APPOINTMENT', appointmentId: visit })
       expect((await getVisitPaymentReservations(fx.tenantId)).byPatient.size).toBe(0)
     })
@@ -211,8 +211,8 @@ describe('getVisitPaymentReservations (#757)', () => {
       const itemId = await fx.item(budgetId, 1000)
       const deleted = await fx.appointment(patientId, 13, null, { isActive: false })
       const live = await fx.appointment(patientId, 14, null)
-      await fx.link(itemId, deleted, 'SCHEDULED')
-      await fx.link(itemId, live, 'SCHEDULED')
+      await fx.link(itemId, deleted, 'SCHEDULED', 'IN_PROGRESS')
+      await fx.link(itemId, live, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 10, { kind: 'APPOINTMENT', appointmentId: deleted })
       await fx.payment(patientId, 20, { kind: 'APPOINTMENT', appointmentId: live, isActive: false })
       await fx.payment(patientId, 30, { kind: 'APPOINTMENT', appointmentId: live, budgetId })
@@ -227,7 +227,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const cancelledItem = await fx.item(budgetId, 1000, 'CANCELLED')
       const bare = await fx.appointment(patientId, 15, null)
       const linkedCancelled = await fx.appointment(patientId, 16, null)
-      await fx.link(cancelledItem, linkedCancelled, 'SCHEDULED')
+      await fx.link(cancelledItem, linkedCancelled, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 10, { kind: 'APPOINTMENT', appointmentId: bare })
       await fx.payment(patientId, 20, { kind: 'APPOINTMENT', appointmentId: linkedCancelled })
       const result = await getVisitPaymentReservations(fx.tenantId)
@@ -244,8 +244,8 @@ describe('getVisitPaymentReservations (#757)', () => {
       const i2 = await fx.item(foreign, 1000)
       const v1 = await fx.appointment(patientId, 17, null)
       const v2 = await fx.appointment(patientId, 18, null)
-      await fx.link(i1, v1, 'SCHEDULED')
-      await fx.link(i2, v2, 'SCHEDULED')
+      await fx.link(i1, v1, 'SCHEDULED', 'IN_PROGRESS')
+      await fx.link(i2, v2, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 10, { kind: 'APPOINTMENT', appointmentId: v1 })
       await fx.payment(patientId, 20, { kind: 'APPOINTMENT', appointmentId: v2 })
       expect((await getVisitPaymentReservations(fx.tenantId)).byPatient.size).toBe(0)
@@ -261,7 +261,7 @@ describe('getVisitPaymentReservations (#757)', () => {
         const budgetId = await fx.budget(patientId, { status })
         const itemId = await fx.item(budgetId, 1000)
         const visit = await fx.appointment(patientId, day++, null)
-        await fx.link(itemId, visit, 'SCHEDULED')
+        await fx.link(itemId, visit, 'SCHEDULED', 'IN_PROGRESS')
         await fx.payment(patientId, 10, { kind: 'APPOINTMENT', appointmentId: visit })
         ids[status] = budgetId
       }
@@ -277,7 +277,7 @@ describe('getVisitPaymentReservations (#757)', () => {
       const budgetId = await fx.budget(patientId)
       const itemId = await fx.item(budgetId, 1000, 'PENDING')
       const visit = await fx.appointment(patientId, 23, null)
-      await fx.link(itemId, visit, 'SCHEDULED', null)
+      await fx.link(itemId, visit, 'SCHEDULED', 'PENDING')
       await fx.payment(patientId, 55, { kind: 'APPOINTMENT', appointmentId: visit })
       const result = await getVisitPaymentReservations(fx.tenantId)
       expect(reservationOf(result, patientId)!.get(budgetId)).toEqual({ amount: 55, open: true })
@@ -289,8 +289,8 @@ describe('getVisitPaymentReservations (#757)', () => {
       const itemId = await fx.item(budgetId, 9000)
       const v1 = await fx.appointment(patientId, 24, null)
       const v2 = await fx.appointment(patientId, 25, null)
-      await fx.link(itemId, v1, 'SCHEDULED')
-      await fx.link(itemId, v2, 'SCHEDULED')
+      await fx.link(itemId, v1, 'SCHEDULED', 'IN_PROGRESS')
+      await fx.link(itemId, v2, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 0.1, { kind: 'APPOINTMENT', appointmentId: v1 })
       await fx.payment(patientId, 0.2, { kind: 'APPOINTMENT', appointmentId: v1 })
       await fx.payment(patientId, 100.05, { kind: 'APPOINTMENT', appointmentId: v2 })
@@ -305,7 +305,7 @@ describe('getVisitPaymentReservations (#757)', () => {
         const budgetId = await fx.budget(patientId)
         const itemId = await fx.item(budgetId, 1000)
         const visit = await fx.appointment(patientId, day, null)
-        await fx.link(itemId, visit, 'SCHEDULED')
+        await fx.link(itemId, visit, 'SCHEDULED', 'IN_PROGRESS')
         await fx.payment(patientId, 5, { kind: 'APPOINTMENT', appointmentId: visit })
       }
       expect([...(await getVisitPaymentReservations(fx.tenantId)).byPatient.keys()].sort()).toEqual([a, b].sort())
@@ -313,59 +313,95 @@ describe('getVisitPaymentReservations (#757)', () => {
     })
   })
 
-  describe('no change in behaviour: no reader picks the rule up yet', () => {
-    it('balance, statement, debtors row and budget money keep the pre-#757 figures on the measured shape', async () => {
-      const s = await measuredShape()
-      // The rule does see the payment ...
-      expect((await getVisitPaymentReservations(fx.tenantId)).byPatient.get(s.patientId)!.get(s.budgetId)!.amount).toBe(5000)
+  describe('a SCHEDULED link counts only while its outcome is IN_PROGRESS or PENDING (amendment 4)', () => {
+    it('a link with a NULL outcome is historical: the visit payment reserves nothing and the visit is not ambiguous', async () => {
+      const patientId = await fx.newPatient('null-outcome')
+      const budgetId = await fx.budget(patientId)
+      const itemId = await fx.item(budgetId, 1000)
+      const visit = await fx.appointment(patientId, 29, null)
+      await fx.link(itemId, visit, 'SCHEDULED', null)
+      await fx.payment(patientId, 55, { kind: 'APPOINTMENT', appointmentId: visit })
+      const result = await getVisitPaymentReservations(fx.tenantId)
+      expect(result.byPatient.size).toBe(0)
+      expect(result.ambiguous).toEqual([])
+    })
 
-      // ... and no reader reflects it: 1,500 of debt, 6,500 paid, all of it
-      // spare, so 5,000 of credit and nothing held for the budget.
-      const balance = await getPatientBalance(fx.tenantId, s.patientId)
-      expect(balance).toEqual({
+    it.each(['SCHEDULED', 'EXECUTED', 'CANCELLED'] as const)('an outcome of %s does not count either', async (outcome) => {
+      const patientId = await fx.newPatient(`outcome-${outcome}`)
+      const budgetId = await fx.budget(patientId)
+      const itemId = await fx.item(budgetId, 1000)
+      const visit = await fx.appointment(patientId, 30, null)
+      await fx.link(itemId, visit, 'SCHEDULED', outcome)
+      await fx.payment(patientId, 55, { kind: 'APPOINTMENT', appointmentId: visit })
+      expect((await getVisitPaymentReservations(fx.tenantId)).byPatient.size).toBe(0)
+    })
+
+    it('a NULL-outcome link to a second budget does not make a visit ambiguous: only the counted link decides', async () => {
+      const patientId = await fx.newPatient('null-second-budget')
+      const b1 = await fx.budget(patientId)
+      const b2 = await fx.budget(patientId)
+      const visit = await fx.appointment(patientId, 31, null)
+      await fx.link(await fx.item(b1, 1000), visit, 'SCHEDULED', 'PENDING')
+      await fx.link(await fx.item(b2, 1000), visit, 'SCHEDULED', null)
+      await fx.payment(patientId, 40, { kind: 'APPOINTMENT', appointmentId: visit })
+      const result = await getVisitPaymentReservations(fx.tenantId)
+      expect(reservationOf(result, patientId)!.get(b1)).toEqual({ amount: 40, open: true })
+      expect(result.ambiguous).toEqual([])
+    })
+  })
+
+  describe('the rule is wired into every reader', () => {
+    it('balance, statement, debtors row and budget money all read the measured shape as money on account', async () => {
+      const s = await measuredShape()
+
+      // debt 1,500, paid 6,500, 5,000 held for the budget: nothing owed, no credit.
+      expect(await getPatientBalance(fx.tenantId, s.patientId)).toEqual({
         success: true,
-        data: { totalDebt: 1500, totalPaid: 6500, outstanding: 0, credit: 5000 },
+        data: { totalDebt: 1500, totalPaid: 6500, outstanding: 0, credit: 0 },
       })
 
-      const statement = await getPatientAccountStatement(fx.tenantId, s.patientId)
-      expect(statement).toEqual({
+      expect(await getPatientAccountStatement(fx.tenantId, s.patientId)).toEqual({
         success: true,
         data: {
           appointmentsDebt: 0,
-          advancesCredit: 5000,
+          advancesCredit: 0,
           remainingBudgetProjection: 36000,
           totalBilled: 1500,
           totalPaid: 6500,
           advancesTotal: 0,
+          advancesHeld: 5000,
+          reservedAdvances: [{ budgetId: s.budgetId, reserved: 5000, consumed: 0, remaining: 5000, open: true }],
         },
       })
 
-      const debtor = (await computeOutstandingByPatient(fx.tenantId)).get(s.patientId)
-      expect(debtor).toEqual({ totalDebt: 1500, totalPaid: 6500, outstanding: 0 })
+      expect((await computeOutstandingByPatient(fx.tenantId)).get(s.patientId)).toEqual({
+        totalDebt: 1500,
+        totalPaid: 6500,
+        outstanding: 0,
+      })
 
-      // The item has no EXECUTED link, so the budget has billed and covered nothing.
-      const buckets = await getBudgetMoneyBuckets(fx.tenantId, s.patientId)
-      expect(buckets.get(s.budgetId)).toBeUndefined()
+      expect((await getBudgetMoneyBuckets(fx.tenantId, s.patientId)).get(s.budgetId)).toEqual({
+        billedCents: 0,
+        coveredCents: 0,
+        heldCents: 500000,
+      })
     })
 
-    it('the same figures hold on the ambiguous and the costed fixtures (the helper reads, never writes)', async () => {
-      const patientId = await fx.newPatient('readonly')
+    it('the ambiguous fixture leaves every reader as it was: the payment stays in the pool', async () => {
+      const patientId = await fx.newPatient('ambiguous-readers')
       const b1 = await fx.budget(patientId)
       const b2 = await fx.budget(patientId)
       const visit = await fx.appointment(patientId, 28, null)
-      await fx.link(await fx.item(b1, 1000), visit, 'SCHEDULED')
-      await fx.link(await fx.item(b2, 1000), visit, 'SCHEDULED')
+      await fx.link(await fx.item(b1, 1000), visit, 'SCHEDULED', 'IN_PROGRESS')
+      await fx.link(await fx.item(b2, 1000), visit, 'SCHEDULED', 'IN_PROGRESS')
       await fx.payment(patientId, 700, { kind: 'APPOINTMENT', appointmentId: visit })
-      const before = await getPatientBalance(fx.tenantId, patientId)
-      await getVisitPaymentReservations(fx.tenantId)
-      expect(await getPatientBalance(fx.tenantId, patientId)).toEqual(before)
-      expect(before).toEqual({
+      expect(await getPatientBalance(fx.tenantId, patientId)).toEqual({
         success: true,
         data: { totalDebt: 0, totalPaid: 700, outstanding: 0, credit: 700 },
       })
     })
 
-    it('no production module other than payment.service.ts references the new helpers', () => {
+    it('every reader reaches the rule through the two budget reservation readers: no other production module calls the helpers', () => {
       const srcRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
       const offenders: string[] = []
       let scanned = 0
@@ -376,7 +412,7 @@ describe('getVisitPaymentReservations (#757)', () => {
           else if (name.endsWith('.ts') && !name.endsWith('.test.ts')) {
             scanned += 1
             if (name === 'payment.service.ts') continue
-            if (/getVisitPaymentReservations|mergeVisitPaymentReservations/.test(readFileSync(full, 'utf8'))) {
+            if (/getVisitPaymentReservations\(|mergeVisitPaymentReservations\(/.test(readFileSync(full, 'utf8'))) {
               offenders.push(full.slice(srcRoot.length))
             }
           }
@@ -385,6 +421,8 @@ describe('getVisitPaymentReservations (#757)', () => {
       walk(srcRoot)
       expect(scanned).toBeGreaterThan(50)
       expect(offenders).toEqual([])
+      const payment = readFileSync(join(srcRoot, 'services', 'payment.service.ts'), 'utf8')
+      expect(payment.match(/mergeVisitPaymentReservations\(/g)?.length).toBe(3) // 2 call sites + declaration
     })
   })
 })

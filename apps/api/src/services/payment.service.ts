@@ -377,6 +377,18 @@ export async function getBudgetReservations(
   tenantId: string,
   patientId: string
 ): Promise<Map<string, BudgetReservation>> {
+  const [explicit, visit] = await Promise.all([
+    getExplicitBudgetReservations(tenantId, patientId),
+    getVisitPaymentReservations(tenantId, { patientId }),
+  ])
+  const visitReservations = visit.byPatient.get(patientId)
+  return visitReservations ? mergeVisitPaymentReservations(explicit, visitReservations) : explicit
+}
+
+async function getExplicitBudgetReservations(
+  tenantId: string,
+  patientId: string
+): Promise<Map<string, BudgetReservation>> {
   const grouped = await prisma.patientPayment.groupBy({
     by: ['budgetId'],
     where: { tenantId, patientId, isActive: true, budgetId: { not: null } },
@@ -410,6 +422,22 @@ export async function getBudgetReservations(
  * patient's own live budget is reported as not open, so it holds nothing.
  */
 async function getBudgetReservationsByPatient(
+  tenantId: string
+): Promise<Map<string, Map<string, BudgetReservation>>> {
+  const [explicit, visit] = await Promise.all([
+    getExplicitBudgetReservationsByPatient(tenantId),
+    getVisitPaymentReservations(tenantId),
+  ])
+  for (const [patientId, visitReservations] of visit.byPatient) {
+    explicit.set(
+      patientId,
+      mergeVisitPaymentReservations(explicit.get(patientId) ?? new Map(), visitReservations)
+    )
+  }
+  return explicit
+}
+
+async function getExplicitBudgetReservationsByPatient(
   tenantId: string
 ): Promise<Map<string, Map<string, BudgetReservation>>> {
   const byPatient = new Map<string, Map<string, BudgetReservation>>()
@@ -452,10 +480,12 @@ async function getBudgetReservationsByPatient(
  *      getAppointmentEarmarks;
  *   2. has SCHEDULED-role links reaching non-CANCELLED items of exactly one
  *      budget B, an active budget of the same patient. DRAFT counts, with the
- *      same open test as #529. The rule reads the link, not BudgetItem.status;
+ *      same open test as #529. The rule reads the link, not BudgetItem.status.
+ *      A link counts only when its outcome is IN_PROGRESS or PENDING: a link
+ *      with a null outcome is a historical association and reserves nothing;
  *   3. a visit whose links reach more than one budget reserves nothing: the
  *      payment stays in the general pool and is reported as ambiguous.
- * Not wired into any balance reader yet.
+ * Merged into getBudgetReservations / getBudgetReservationsByPatient.
  */
 export interface VisitPaymentAmbiguity {
   patientId: string
@@ -499,6 +529,7 @@ export async function getVisitPaymentReservations(
           budgetItemAppointments: {
             select: {
               role: true,
+              outcome: true,
               budgetItem: {
                 select: {
                   status: true,
@@ -534,7 +565,10 @@ export async function getVisitPaymentReservations(
     if (bills) continue
 
     const scheduled = links.filter(
-      (l) => l.role === 'SCHEDULED' && l.budgetItem.status !== 'CANCELLED'
+      (l) =>
+        l.role === 'SCHEDULED' &&
+        (l.outcome === 'IN_PROGRESS' || l.outcome === 'PENDING') &&
+        l.budgetItem.status !== 'CANCELLED'
     )
     const budgets = new Map(scheduled.map((l) => [l.budgetItem.budgetId, l.budgetItem.budget]))
     if (budgets.size === 0) continue
