@@ -135,6 +135,9 @@ describe('budget covered/remaining aggregate (#611)', () => {
       covered: 6300,
       remaining: 0,
       notBilled: 2700,
+      held: 0,
+      paidOnAccount: 6300,
+      leftToPay: 2700,
     })
 
     const listed = await listBudgetsByPatient(tenantId, patientId)
@@ -145,13 +148,25 @@ describe('budget covered/remaining aggregate (#611)', () => {
       covered: 6300,
       remaining: 0,
       notBilled: 2700,
+      held: 0,
+      paidOnAccount: 6300,
+      leftToPay: 2700,
     })
   })
 
   it('GUARD 2 - a partial payment reports the partial figure: covered 4100, remaining 2200, billed 6300, total 9000', async () => {
     const { patientId, budgetId } = await seedBudget(6300, 2700, 'EXECUTED', 4100)
 
-    const expected = { total: 9000, billed: 6300, covered: 4100, remaining: 2200, notBilled: 2700 }
+    const expected = {
+      total: 9000,
+      billed: 6300,
+      covered: 4100,
+      remaining: 2200,
+      notBilled: 2700,
+      held: 0,
+      paidOnAccount: 4100,
+      leftToPay: 4900,
+    }
 
     const result = await getBudgetWithMoney(tenantId, budgetId)
     expect(result.success).toBe(true)
@@ -162,7 +177,7 @@ describe('budget covered/remaining aggregate (#611)', () => {
     expect(listed.data[0].money).toEqual(expected)
 
     const buckets = await getBudgetMoneyBuckets(tenantId, patientId)
-    expect(buckets.get(budgetId)).toEqual({ billedCents: 630000, coveredCents: 410000 })
+    expect(buckets.get(budgetId)).toEqual({ billedCents: 630000, coveredCents: 410000, heldCents: 0 })
   })
 
   it('GUARD 2b - the budget line is bucketed at its own allocation when an earlier appointment cost sits first in the FIFO (covered 3100, not 1000)', async () => {
@@ -189,6 +204,9 @@ describe('budget covered/remaining aggregate (#611)', () => {
       covered: 3100,
       remaining: 3200,
       notBilled: 2700,
+      held: 0,
+      paidOnAccount: 3100,
+      leftToPay: 5900,
     })
   })
 
@@ -226,7 +244,7 @@ describe('budget covered/remaining aggregate (#611)', () => {
     if (!result.success) return
     expect(result.data).toHaveProperty('money')
     expect(Object.keys(result.data.money).sort()).toEqual(
-      ['billed', 'covered', 'notBilled', 'remaining', 'total']
+      ['billed', 'covered', 'held', 'leftToPay', 'notBilled', 'paidOnAccount', 'remaining', 'total']
     )
     expect(Object.prototype.hasOwnProperty.call(result.data.money, 'covered')).toBe(true)
     expect(result.data.money.covered).toBe(0)
@@ -236,6 +254,9 @@ describe('budget covered/remaining aggregate (#611)', () => {
       covered: 0,
       remaining: 6300,
       notBilled: 2700,
+      held: 0,
+      paidOnAccount: 0,
+      leftToPay: 9000,
     })
 
     const listed = await listBudgetsByPatient(tenantId, patientId)
@@ -257,6 +278,9 @@ describe('budget covered/remaining aggregate (#611)', () => {
       covered: 0,
       remaining: 0,
       notBilled: 1900,
+      held: 0,
+      paidOnAccount: 0,
+      leftToPay: 1900,
     })
     expect(buildBudgetMoney(budget.totalAmount, undefined).covered).toBe(0)
   })

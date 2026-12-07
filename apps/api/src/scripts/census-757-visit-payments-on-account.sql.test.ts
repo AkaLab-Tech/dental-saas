@@ -7,7 +7,6 @@ import { prisma } from '@dental/database'
 
 import {
   computeHeldFromCharges,
-  getBudgetReservations,
   getPatientBalance,
   getVisitPaymentReservations,
   mergeVisitPaymentReservations,
@@ -21,9 +20,9 @@ import { createVisitPaymentFixture, type VisitPaymentFixture } from '../test/vis
  * image), and a SQL translation of a predicate is plausible until it
  * reproduces a known positive. So this suite runs the SQL against dental_test
  * and compares it with the TS rule, rather than asserting each separately:
- *   "before" columns == getPatientBalance (credit, outstanding);
- *   "after"  columns == the TS rule: mergeVisitPaymentReservations(
- *       getBudgetReservations, getVisitPaymentReservations.byPatient) fed into
+ *   "before" columns == the explicit-reservations-only balance (credit, outstanding);
+ *   "after"  columns == getPatientBalance and the TS rule: mergeVisitPaymentReservations(
+ *       explicit reservations, getVisitPaymentReservations.byPatient) fed into
  *       computeHeldFromCharges, with the debt and the paid total of the same
  *       patient.
  *
@@ -107,6 +106,26 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     return id
   }
 
+  /** The explicit (budgetId set) reservations only: what readers saw before the rule was wired. */
+  async function explicitReservations(patientId: string) {
+    const grouped = await prisma.patientPayment.groupBy({
+      by: ['budgetId'],
+      where: { tenantId: fx.tenantId, patientId, isActive: true, budgetId: { not: null } },
+      _sum: { amount: true },
+    })
+    const budgetRows = await prisma.budget.findMany({
+      where: { id: { in: grouped.map((g) => g.budgetId as string) } },
+      select: { id: true, status: true, isActive: true },
+    })
+    const open = new Map(budgetRows.map((b) => [b.id, b.isActive && b.status !== 'COMPLETED' && b.status !== 'CANCELLED']))
+    return new Map(
+      grouped.map((g) => [
+        g.budgetId as string,
+        { amount: g._sum.amount?.toNumber() ?? 0, open: open.get(g.budgetId as string) ?? false },
+      ])
+    )
+  }
+
   async function seed() {
     // A: the measured shape (36,000 IN_PROGRESS item, costless COMPLETED visit with a
     // 5,000 visit payment, 1,500 settled on an earlier costed visit). Visit cost is 0, not null.
@@ -126,7 +145,7 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     const bItem = await fx.item(budgets.B, 8000, 'SCHEDULED')
     await fx.appointment(b, 4, 3000, { status: 'COMPLETED' })
     visits.B = await fx.appointment(b, 5, null)
-    await fx.link(bItem, visits.B, 'SCHEDULED', 'SCHEDULED')
+    await fx.link(bItem, visits.B, 'SCHEDULED', 'PENDING')
     payments.B = await fx.payment(b, 2000, { kind: 'APPOINTMENT', appointmentId: visits.B })
 
     // C: a visit linked to two budgets: ambiguous, not reserved, no PATIENT line.
@@ -136,8 +155,8 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     budgets.C1 = c1
     budgets.C2 = c2
     visits.C = await fx.appointment(c, 6, null)
-    await fx.link(await fx.item(c1, 1000), visits.C, 'SCHEDULED')
-    await fx.link(await fx.item(c2, 2000), visits.C, 'SCHEDULED')
+    await fx.link(await fx.item(c1, 1000), visits.C, 'SCHEDULED', 'IN_PROGRESS')
+    await fx.link(await fx.item(c2, 2000), visits.C, 'SCHEDULED', 'IN_PROGRESS')
     payments.C1 = await fx.payment(c, 300, { kind: 'APPOINTMENT', appointmentId: visits.C })
     payments.C2 = await fx.payment(c, 200.5, { kind: 'APPOINTMENT', appointmentId: visits.C })
 
@@ -150,7 +169,7 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     const dExec = await fx.appointment(d, 7, null, { status: 'COMPLETED' })
     await fx.link(dDone, dExec, 'EXECUTED')
     visits.D = await fx.appointment(d, 8, null)
-    await fx.link(dNext, visits.D, 'SCHEDULED', null)
+    await fx.link(dNext, visits.D, 'SCHEDULED', 'PENDING')
     await fx.payment(d, 1000, { kind: 'ADVANCE', budgetId: budgets.D })
     payments.D = await fx.payment(d, 500, { kind: 'APPOINTMENT', appointmentId: visits.D })
 
@@ -158,15 +177,23 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     const e = await named('E')
     budgets.E = await fx.budget(e, { status: 'COMPLETED' })
     visits.E = await fx.appointment(e, 9, null, { status: 'COMPLETED' })
-    await fx.link(await fx.item(budgets.E, 1000, 'EXECUTED'), visits.E, 'SCHEDULED', null)
+    await fx.link(await fx.item(budgets.E, 1000, 'EXECUTED'), visits.E, 'SCHEDULED', 'PENDING')
     payments.E = await fx.payment(e, 300, { kind: 'APPOINTMENT', appointmentId: visits.E })
 
     // F: a cancelled visit whose payment became ADVANCE: outside the rule.
     const f = await named('F')
     budgets.F = await fx.budget(f)
     visits.F = await fx.appointment(f, 10, null, { status: 'CANCELLED' })
-    await fx.link(await fx.item(budgets.F, 1000), visits.F, 'SCHEDULED')
+    await fx.link(await fx.item(budgets.F, 1000), visits.F, 'SCHEDULED', 'IN_PROGRESS')
     payments.F = await fx.payment(f, 400, { kind: 'ADVANCE', appointmentId: visits.F })
+
+    // G (amendment 4): the only SCHEDULED link has a NULL outcome (historical), so the
+    // 600 visit payment is plain credit: no payment line, no PATIENT line.
+    const g = await named('G')
+    budgets.G = await fx.budget(g)
+    visits.G = await fx.appointment(g, 11, null)
+    await fx.link(await fx.item(budgets.G, 1000), visits.G, 'SCHEDULED', null)
+    payments.G = await fx.payment(g, 600, { kind: 'APPOINTMENT', appointmentId: visits.G })
   }
 
   beforeAll(async () => {
@@ -188,18 +215,20 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     const mine = parse(runSql()).payments.filter((f) => f[0] === fx.tenantId)
     for (const f of mine) expect(f).toHaveLength(9)
     expect(mine.map((f) => f[3]).sort()).toEqual([payments.A, payments.B, payments.D, payments.E].sort())
+    // Amendment 4: G's only SCHEDULED link has a NULL outcome, so G prints nothing.
+    expect(mine.some((f) => f[1] === patients.G)).toBe(false)
     const byPayment = new Map(mine.map((f) => [f[3], f]))
     expect(byPayment.get(payments.A)).toEqual([
       fx.tenantId, patients.A, visits.A, payments.A, '5000.00', budgets.A, 'APPROVED', 'IN_PROGRESS', 'IN_PROGRESS',
     ])
     expect(byPayment.get(payments.B)).toEqual([
-      fx.tenantId, patients.B, visits.B, payments.B, '2000.00', budgets.B, 'DRAFT', 'SCHEDULED', 'SCHEDULED',
+      fx.tenantId, patients.B, visits.B, payments.B, '2000.00', budgets.B, 'DRAFT', 'SCHEDULED', 'PENDING',
     ])
     expect(byPayment.get(payments.D)).toEqual([
-      fx.tenantId, patients.D, visits.D, payments.D, '500.00', budgets.D, 'PARTIAL', 'SCHEDULED', 'NULL',
+      fx.tenantId, patients.D, visits.D, payments.D, '500.00', budgets.D, 'PARTIAL', 'SCHEDULED', 'PENDING',
     ])
     expect(byPayment.get(payments.E)).toEqual([
-      fx.tenantId, patients.E, visits.E, payments.E, '300.00', budgets.E, 'COMPLETED', 'EXECUTED', 'NULL',
+      fx.tenantId, patients.E, visits.E, payments.E, '300.00', budgets.E, 'COMPLETED', 'EXECUTED', 'PENDING',
     ])
   })
 
@@ -214,9 +243,10 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     ])
     expect(out.patients.has(patients.C)).toBe(false)
     expect(out.patients.has(patients.F)).toBe(false)
+    expect(out.patients.has(patients.G)).toBe(false)
   })
 
-  it('"before" equals getPatientBalance and "after" equals the TS rule, for every affected patient', async () => {
+  it('"before" equals the explicit-only balance and "after" equals getPatientBalance and the TS rule, for every affected patient', async () => {
     const out = parse(runSql())
     const rule = await getVisitPaymentReservations(fx.tenantId)
     const affected = ['A', 'B', 'D', 'E']
@@ -228,8 +258,6 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
 
       const balance = await getPatientBalance(fx.tenantId, patientId)
       if (!balance.success) throw new Error('balance failed')
-      expect(sql.creditBefore).toBe(balance.data.credit)
-      expect(sql.outstandingBefore).toBe(balance.data.outstanding)
 
       // The TS rule, with the same debt and paid the balance reader used.
       const items = await prisma.budgetItem.findMany({
@@ -247,15 +275,23 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
       })
       const charged = new Map<string, number>()
       for (const i of items) charged.set(i.budgetId, (charged.get(i.budgetId) ?? 0) + Math.round(i.totalPrice.toNumber() * 100))
-      const merged = mergeVisitPaymentReservations(
-        await getBudgetReservations(fx.tenantId, patientId),
-        rule.byPatient.get(patientId) ?? new Map()
-      )
-      const heldCents = computeHeldFromCharges(merged, charged)
+      const explicit = await explicitReservations(patientId)
       const debtCents = Math.round(balance.data.totalDebt * 100)
-      const availableCents = Math.round(balance.data.totalPaid * 100) - heldCents
-      expect(sql.creditAfter).toBe(Math.max(0, availableCents - debtCents) / 100)
-      expect(sql.outstandingAfter).toBe(Math.max(0, debtCents - availableCents) / 100)
+      const paidCents = Math.round(balance.data.totalPaid * 100)
+
+      // "before": getPatientBalance used to read only the explicit reservations.
+      const availableBefore = paidCents - computeHeldFromCharges(explicit, charged)
+      expect(sql.creditBefore).toBe(Math.max(0, availableBefore - debtCents) / 100)
+      expect(sql.outstandingBefore).toBe(Math.max(0, debtCents - availableBefore) / 100)
+
+      // "after": the TS rule merged into the explicit ones ...
+      const merged = mergeVisitPaymentReservations(explicit, rule.byPatient.get(patientId) ?? new Map())
+      const availableAfter = paidCents - computeHeldFromCharges(merged, charged)
+      expect(sql.creditAfter).toBe(Math.max(0, availableAfter - debtCents) / 100)
+      expect(sql.outstandingAfter).toBe(Math.max(0, debtCents - availableAfter) / 100)
+      // ... which is what the balance reader now reports.
+      expect(sql.creditAfter).toBe(balance.data.credit)
+      expect(sql.outstandingAfter).toBe(balance.data.outstanding)
     }
 
     // Pinned values, so a pair of equally wrong halves cannot pass: A loses its
@@ -339,7 +375,7 @@ describe('SQL census and TS rule agree (#757 PR 1)', () => {
     const stdout = runSql().join('\n')
     expect(stdout.length).toBeGreaterThan(0)
     expect(stdout).not.toContain(NAME_TOKEN)
-    expect(stdout).not.toMatch(/First[A-F]|Last[A-F]/)
+    expect(stdout).not.toMatch(/First[A-G]|Last[A-G]/)
   })
 
   it('is read-only: the run leaves the tenant\'s payments and appointments untouched', async () => {

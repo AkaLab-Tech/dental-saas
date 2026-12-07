@@ -1217,3 +1217,91 @@ describe('Task #569 (real routes): the form\'s own request, replayed', () => {
     }
   })
 })
+
+// ---------------------------------------------------------------------------
+// Task #757 part 2: the visit-payment reservation reaches every reader
+// ---------------------------------------------------------------------------
+
+describe('Task #757 (real routes): a visit payment on account is held back by every reader', () => {
+  /**
+   * The measured shape, written as rows: a 36,000 IN_PROGRESS item, a costless
+   * COMPLETED visit with a SCHEDULED/IN_PROGRESS link and a 5,000 visit payment,
+   * 1,500 settled on an earlier costed visit, and an unrelated unpaid 1,000
+   * consultation. debt 2,500, paid 6,500, held 5,000 -> available 1,500 ->
+   * outstanding 1,000, held 5,000.
+   */
+  async function visitPaymentFixture(world: World) {
+    const patientId = await world.newPatient('VisitPayment')
+    const budget = await world.newBudget(patientId, ['36000.00'])
+    await prisma.budget.update({ where: { id: budget.id }, data: { totalAmount: '36000.00' } })
+    await prisma.budgetItem.update({ where: { id: budget.items[0].id }, data: { status: 'IN_PROGRESS' } })
+    const earlier = await world.pastAppointment(patientId, '1500.00', 20)
+    await prisma.patientPayment.create({
+      data: { tenantId: world.tenantId, patientId, amount: 1500, date: new Date(), kind: 'APPOINTMENT', appointmentId: earlier },
+    })
+    await world.pastAppointment(patientId, '1000.00', 30)
+    const visit = await world.pastAppointment(patientId, '0.00', 10)
+    await prisma.appointment.update({ where: { id: visit }, data: { cost: null } })
+    await prisma.budgetItemAppointment.create({
+      data: { budgetItemId: budget.items[0].id, appointmentId: visit, role: 'SCHEDULED', outcome: 'IN_PROGRESS' },
+    })
+    await prisma.patientPayment.create({
+      data: { tenantId: world.tenantId, patientId, amount: 5000, date: new Date(), kind: 'APPOINTMENT', appointmentId: visit },
+    })
+    return { patientId, budget, visit }
+  }
+
+  async function allReaders(world: World, patientId: string, budgetId: string) {
+    const balance = await getPatientBalance(world.tenantId, patientId)
+    const stmt = await getPatientAccountStatement(world.tenantId, patientId)
+    if (!balance.success || !stmt.success) throw new Error('fixture')
+    const debtor = (await listDebtors(world.tenantId)).find((d) => d.patientId === patientId)
+    const budgetRes = await api().get(`/api/budgets/${budgetId}`).set(world.auth())
+    expect(budgetRes.status).toBe(200)
+    return {
+      getPatientBalance: balance.data.outstanding,
+      listDebtors: debtor?.outstanding ?? 0,
+      getTenantOutstandingTotal: await getTenantOutstandingTotal(world.tenantId),
+      accountStatement: stmt.data.appointmentsDebt,
+      statementHeld: stmt.data.advancesHeld ?? 0,
+      balanceCredit: balance.data.credit,
+      budgetHeld: budgetRes.body.data.money.held as number,
+      budgetPaidOnAccount: budgetRes.body.data.money.paidOnAccount as number,
+      budgetLeftToPay: budgetRes.body.data.money.leftToPay as number,
+    }
+  }
+
+  it('GUARD 3: balance, debtors, dashboard total, statement and budget money all say 1,000 owed and 5,000 held', async () => {
+    const world = await createWorld()
+    const { patientId, budget } = await visitPaymentFixture(world)
+    expect(await allReaders(world, patientId, budget.id)).toEqual({
+      getPatientBalance: 1000,
+      listDebtors: 1000,
+      getTenantOutstandingTotal: 1000,
+      accountStatement: 1000,
+      statementHeld: 5000,
+      balanceCredit: 0,
+      budgetHeld: 5000,
+      budgetPaidOnAccount: 5000,
+      budgetLeftToPay: 31000,
+    })
+  })
+
+  it('GUARD 3 (closed): once the budget is COMPLETED every reader releases the 5,000 into the pool', async () => {
+    const world = await createWorld()
+    const { patientId, budget } = await visitPaymentFixture(world)
+    await prisma.budget.update({ where: { id: budget.id }, data: { status: 'COMPLETED' } })
+    // debt 2,500, paid 6,500, nothing held -> credit 4,000, outstanding 0.
+    expect(await allReaders(world, patientId, budget.id)).toEqual({
+      getPatientBalance: 0,
+      listDebtors: 0,
+      getTenantOutstandingTotal: 0,
+      accountStatement: 0,
+      statementHeld: 0,
+      balanceCredit: 4000,
+      budgetHeld: 0,
+      budgetPaidOnAccount: 0,
+      budgetLeftToPay: 36000,
+    })
+  })
+})

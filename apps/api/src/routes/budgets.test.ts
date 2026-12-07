@@ -1380,8 +1380,17 @@ describe('Budgets routes', () => {
     // Item A (80) is executed and billed; item B (2 x 50 = 100) is not. A 30 advance
     // covers part of A. The four buckets are mutually different on purpose:
     // total 180, billed 80, covered 30, remaining 50, notBilled 100.
-    const PARTIAL_MONEY = { total: 180, billed: 80, covered: 30, remaining: 50, notBilled: 100 }
-    const MONEY_KEYS = ['billed', 'covered', 'notBilled', 'remaining', 'total']
+    const PARTIAL_MONEY = {
+      total: 180,
+      billed: 80,
+      covered: 30,
+      remaining: 50,
+      notBilled: 100,
+      held: 0,
+      paidOnAccount: 30,
+      leftToPay: 150,
+    }
+    const MONEY_KEYS = ['billed', 'covered', 'held', 'leftToPay', 'notBilled', 'paidOnAccount', 'remaining', 'total']
 
     beforeAll(async () => {
       doctorId = (
@@ -1479,7 +1488,7 @@ describe('Budgets routes', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ description: 'C', quantity: 1, unitPrice: 20 })
       expect(res.status).toBe(201)
-      expect(res.body.data.money).toEqual({ total: 200, billed: 80, covered: 30, remaining: 50, notBilled: 120 })
+      expect(res.body.data.money).toEqual({ total: 200, billed: 80, covered: 30, remaining: 50, notBilled: 120, held: 0, paidOnAccount: 30, leftToPay: 170 })
     })
 
     it('PATCH /api/budgets/:id/items/:itemId carries money, with the edited price moving total and notBilled', async () => {
@@ -1489,7 +1498,7 @@ describe('Budgets routes', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ unitPrice: 30 })
       expect(res.status).toBe(200)
-      expect(res.body.data.money).toEqual({ total: 140, billed: 80, covered: 30, remaining: 50, notBilled: 60 })
+      expect(res.body.data.money).toEqual({ total: 140, billed: 80, covered: 30, remaining: 50, notBilled: 60, held: 0, paidOnAccount: 30, leftToPay: 110 })
     })
 
     it('DELETE /api/budgets/:id/items/:itemId carries money, with the removed item moving total and notBilled', async () => {
@@ -1498,7 +1507,7 @@ describe('Budgets routes', () => {
         .delete(`/api/budgets/${budget.id}/items/${budget.items[1].id}`)
         .set('Authorization', `Bearer ${adminToken}`)
       expect(res.status).toBe(200)
-      expect(res.body.data.money).toEqual({ total: 80, billed: 80, covered: 30, remaining: 50, notBilled: 0 })
+      expect(res.body.data.money).toEqual({ total: 80, billed: 80, covered: 30, remaining: 50, notBilled: 0, held: 0, paidOnAccount: 30, leftToPay: 50 })
     })
 
     /**
@@ -1543,6 +1552,9 @@ describe('Budgets routes', () => {
         covered: 0,
         remaining: 0,
         notBilled: 180,
+        held: 0,
+        paidOnAccount: 0,
+        leftToPay: 180,
       })
     })
 
@@ -1557,7 +1569,7 @@ describe('Budgets routes', () => {
           ],
         })
       expect(res.status).toBe(201)
-      expect(res.body.data.money).toEqual({ total: 180, billed: 0, covered: 0, remaining: 0, notBilled: 180 })
+      expect(res.body.data.money).toEqual({ total: 180, billed: 0, covered: 0, remaining: 0, notBilled: 180, held: 0, paidOnAccount: 0, leftToPay: 180 })
     })
   })
 

@@ -8,12 +8,13 @@
 --      link on an item that bills (totalPrice > 0, budget active, same patient);
 --   2. has SCHEDULED-role links reaching non-CANCELLED items of exactly ONE
 --      budget B, an active budget of the same patient. The rule reads the link,
---      never BudgetItem.status;
+--      never BudgetItem.status. A link counts only when its outcome is
+--      IN_PROGRESS or PENDING; a NULL outcome is a historical association;
 --   3. if the links reach more than one budget the payment stays in the general
 --      pool and is reported as AMBIGUOUS.
 -- Open/closed is the #529 test: the budget is active and neither COMPLETED nor
--- CANCELLED. No balance reader applies this rule yet; this file measures what
--- wiring it would change.
+-- CANCELLED. The balance readers apply this rule through getBudgetReservations;
+-- the PATIENT lines compare the figures without and with it.
 --
 -- Why SQL: the production image ships neither tsx nor src/scripts/, and
 -- dental-postgres publishes no ports. Run it with psql INSIDE the
@@ -32,8 +33,8 @@
 --   tenantId|patientId|appointmentId|paymentId|amount|budgetId|budgetStatus|itemStatuses|linkOutcomes
 --       one line per payment that the rule reserves (9 fields). itemStatuses
 --       and linkOutcomes are comma-joined, sorted, distinct, over the visit's
---       SCHEDULED links to non-CANCELLED items of that budget; a link with no
---       outcome prints NULL.
+--       SCHEDULED links to non-CANCELLED items of that budget whose outcome is
+--       IN_PROGRESS or PENDING.
 --   PATIENT|patientId|credit_before|credit_after|outstanding_before|outstanding_after
 --       one line per affected patient (6 fields): the SQL twin of
 --       getPatientBalance's credit and outstanding, without and with the rule.
@@ -93,6 +94,7 @@ c757_reach AS (
   JOIN "budget_items" i ON i."id" = l."budgetItemId"
   JOIN "budgets" b ON b."id" = i."budgetId"
   WHERE l."role" = 'SCHEDULED'
+    AND l."outcome" IN ('IN_PROGRESS', 'PENDING')
     AND i."status" <> 'CANCELLED'
     AND l."appointmentId" IN (SELECT "appointmentId" FROM c757_pay)
   GROUP BY l."appointmentId", i."budgetId", b."status", b."isActive", b."patientId"
