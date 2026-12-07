@@ -49,7 +49,7 @@ vi.mock('@/lib/pdf-api', () => ({
   downloadPatientBudgetsPdf: vi.fn(),
 }))
 
-const PARTIAL: BudgetMoney = { total: 200, billed: 130, covered: 45, remaining: 85, notBilled: 70 }
+const PARTIAL: BudgetMoney = { total: 200, billed: 130, covered: 45, remaining: 85, notBilled: 70, held: 0, paidOnAccount: 45, leftToPay: 155 }
 
 function makeBudget(overrides: Partial<Budget> = {}): Budget {
   return {
@@ -98,7 +98,7 @@ function afterAddingItem(): Budget {
       ...b.items,
       { ...b.items[0], id: 'item-2', description: 'Radiografía', unitPrice: '50', totalPrice: '50', order: 1 },
     ],
-    money: { total: 250, billed: 130, covered: 45, remaining: 85, notBilled: 120 },
+    money: { total: 250, billed: 130, covered: 45, remaining: 85, notBilled: 120, held: 0, paidOnAccount: 45, leftToPay: 205 },
   }
 }
 
@@ -209,7 +209,7 @@ describe.each(surfaces)('budget money on $name', (surface) => {
   describe('a budget with nothing covered (APPROVED)', () => {
     const NOTHING = makeBudget({
       status: 'APPROVED',
-      money: { total: 200, billed: 0, covered: 0, remaining: 0, notBilled: 200 },
+      money: { total: 200, billed: 0, covered: 0, remaining: 0, notBilled: 200, held: 0, paidOnAccount: 0, leftToPay: 200 },
     })
 
     it('shows the covered zero as a formatted amount', async () => {
@@ -240,7 +240,7 @@ describe.each(surfaces)('budget money on $name', (surface) => {
     // covered 999.99 exceeds the 200 total and every line price; remaining/notBilled are
     // unrelated to it. A surface that derived any figure from items would not print these.
     await surface.show(
-      makeBudget({ money: { total: 200, billed: 130, covered: 999.99, remaining: 3.21, notBilled: 7.77 } })
+      makeBudget({ money: { total: 200, billed: 130, covered: 999.99, remaining: 3.21, notBilled: 7.77, held: 0, paidOnAccount: 999.99, leftToPay: -799.99 } })
     )
     expect(figure(LABELS.covered)).toBe('USD 999.99')
     expect(figure(LABELS.remaining)).toBe('USD 3.21')

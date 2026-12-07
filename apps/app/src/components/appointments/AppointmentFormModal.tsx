@@ -252,8 +252,13 @@ export function AppointmentFormModal({
     : Number(appointment?.cost ?? 0) > 0
   const hasItemCharge = !!executedSummary && executedSummary.cost > 0
   const chargeKnown = !executedLoading && !executedUnavailable
+  const selectedBudgetIds = new Set(
+    budgetItems.filter((item) => selectedBudgetItemIds.includes(item.id)).map((item) => item.budgetId)
+  )
+  const paidOnAccountOfBudget = selectedBudgetIds.size === 1
   const showPaidWithoutChargeWarning =
     paidEntered && chargeKnown && !hasTypedCharge && !hasItemCharge && !hasRecordedPaidAmount
+  const showPaidOnAccountHint = showPaidWithoutChargeWarning && paidOnAccountOfBudget
 
   // Fetch doctors (and resolve patient name if needed) when modal opens
   useEffect(() => {
@@ -872,6 +877,13 @@ export function AppointmentFormModal({
                   ) : isAlreadyPaid ? (
                     <p className="mt-1 text-xs text-gray-500">
                       {t('appointments.form.coveredByBalanceHint')}
+                    </p>
+                  ) : showPaidOnAccountHint ? (
+                    <p
+                      data-testid="paid-on-account-of-budget-hint"
+                      className="mt-1 text-xs text-gray-500"
+                    >
+                      {t('appointments.form.paidOnAccountOfBudgetHint')}
                     </p>
                   ) : showPaidWithoutChargeWarning ? (
                     <p

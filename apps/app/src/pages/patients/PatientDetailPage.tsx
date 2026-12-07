@@ -34,7 +34,7 @@ import {
   getPatientInitials,
 } from '@/lib/patient-api'
 import { downloadPatientHistoryPdf } from '@/lib/pdf-api'
-import { getAccountStatement, type AccountStatement } from '@/lib/payment-api'
+import { getAccountStatement, type AccountStatement, type TreatmentInProgress } from '@/lib/payment-api'
 import { formatCalendarDay, formatCurrency } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth.store'
 import { AttachmentModule, Permission, ToothStatus, type ToothData } from '@dental/shared'
@@ -285,6 +285,32 @@ function ToothDetailsModal({
 // ============================================================================
 // Patient Detail Page
 // ============================================================================
+
+/** Sums the API's per-budget figures; nothing is re-derived from other data. */
+function TreatmentInProgressGroup({ rows, currency }: { rows: TreatmentInProgress[]; currency: string }) {
+  const { t } = useTranslation()
+  const sum = (pick: (row: TreatmentInProgress) => number) =>
+    rows.reduce((acc, row) => acc + pick(row), 0)
+  const figures = [
+    ['treatment-total', 'payments.treatmentInProgress', sum((r) => r.total)],
+    ['treatment-paid-on-account', 'payments.paidOnAccount', sum((r) => r.paidOnAccount)],
+    ['treatment-left-to-pay', 'payments.leftToPay', sum((r) => r.leftToPay)],
+  ] as const
+  return (
+    <span className="contents" data-testid="patient-treatment-on-account">
+      {figures.map(([testId, key, amount]) => (
+        <span key={key} className="text-gray-500" data-testid={testId}>
+          {t(key)}
+          {key === 'payments.treatmentInProgress' && rows.length > 1
+            ? ` (${t('payments.treatmentBudgetsCount', { count: rows.length })})`
+            : ''}
+          :{' '}
+          <span className="font-semibold text-gray-700">{formatCurrency(amount, currency)}</span>
+        </span>
+      ))}
+    </span>
+  )
+}
 
 export default function PatientDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -637,7 +663,7 @@ export default function PatientDetailPage() {
                 )}
               </div>
               {canViewStatement && (
-                <div className="flex items-center gap-4 mt-2 text-sm" data-testid="patient-balance">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-sm" data-testid="patient-balance">
                   <span className="text-gray-500">
                     {t('payments.statement.appointmentsDebt')}:{' '}
                     <span
@@ -658,6 +684,12 @@ export default function PatientDetailPage() {
                       {statement ? formatCurrency(statement.advancesCredit, currency) : '—'}
                     </span>
                   </span>
+                  {statement?.treatmentsInProgress && (
+                    <TreatmentInProgressGroup
+                      rows={statement.treatmentsInProgress}
+                      currency={currency}
+                    />
+                  )}
                 </div>
               )}
             </div>

@@ -44,6 +44,10 @@ export interface BudgetMoney {
   covered: number
   remaining: number
   notBilled: number
+  held: number
+  paidOnAccount: number
+  /** total - paidOnAccount; negative when more was paid than the budget total. */
+  leftToPay: number
 }
 
 export interface Budget {

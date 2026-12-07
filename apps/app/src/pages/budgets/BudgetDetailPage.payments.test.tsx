@@ -90,7 +90,7 @@ function makeBudget(visits: BudgetVisit[], item2Status: 'PENDING' | 'EXECUTED'):
     notes: null,
     validUntil: null,
     totalAmount: '350',
-    money: { total: 350, billed: visits.reduce((s, v) => s + v.charged, 0), covered: 100, remaining: 0, notBilled: 0 },
+    money: { total: 350, billed: visits.reduce((s, v) => s + v.charged, 0), covered: 100, remaining: 0, notBilled: 0, held: 0, paidOnAccount: 100, leftToPay: 250 },
     visits,
     publicToken: null,
     publicTokenExpiresAt: null,
