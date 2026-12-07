@@ -442,6 +442,151 @@ async function getBudgetReservationsByPatient(
 }
 
 /**
+ * Task #757, VISIT_PAYMENT_ON_ACCOUNT: derived when the data is read, never
+ * stored. An active kind=APPOINTMENT payment with budgetId = null counts as
+ * reserved to budget B when its appointment (active, not CANCELLED):
+ *   1. bills nothing of its own: cost null or <= 0, and no EXECUTED link on an
+ *      item that bills (totalPrice > 0 on an active budget of the patient —
+ *      the per-link complement of appointmentCostSupersedesItems, which with a
+ *      cost <= 0 supersedes nothing). That keeps the rule disjoint from
+ *      getAppointmentEarmarks;
+ *   2. has SCHEDULED-role links reaching non-CANCELLED items of exactly one
+ *      budget B, an active budget of the same patient. DRAFT counts, with the
+ *      same open test as #529. The rule reads the link, not BudgetItem.status;
+ *   3. a visit whose links reach more than one budget reserves nothing: the
+ *      payment stays in the general pool and is reported as ambiguous.
+ * Not wired into any balance reader yet.
+ */
+export interface VisitPaymentAmbiguity {
+  patientId: string
+  appointmentId: string
+  paymentIds: string[]
+  amount: number
+  budgetIds: string[]
+}
+
+export interface VisitPaymentReservations {
+  byPatient: Map<string, Map<string, BudgetReservation>>
+  ambiguous: VisitPaymentAmbiguity[]
+}
+
+export async function getVisitPaymentReservations(
+  tenantId: string,
+  options: { patientId?: string } = {}
+): Promise<VisitPaymentReservations> {
+  const result: VisitPaymentReservations = { byPatient: new Map(), ambiguous: [] }
+  const payments = await prisma.patientPayment.findMany({
+    where: {
+      tenantId,
+      ...(options.patientId ? { patientId: options.patientId } : {}),
+      isActive: true,
+      kind: 'APPOINTMENT',
+      budgetId: null,
+      appointmentId: { not: null },
+      appointment: {
+        isActive: true,
+        status: { not: 'CANCELLED' },
+        OR: [{ cost: null }, { cost: { lte: 0 } }],
+      },
+    },
+    select: {
+      id: true,
+      patientId: true,
+      appointmentId: true,
+      amount: true,
+      appointment: {
+        select: {
+          budgetItemAppointments: {
+            select: {
+              role: true,
+              budgetItem: {
+                select: {
+                  status: true,
+                  totalPrice: true,
+                  budgetId: true,
+                  budget: { select: { patientId: true, isActive: true, status: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    orderBy: [{ patientId: 'asc' }, { appointmentId: 'asc' }, { id: 'asc' }],
+  })
+
+  const byAppointment = new Map<string, typeof payments>()
+  for (const payment of payments) {
+    const key = payment.appointmentId as string
+    byAppointment.set(key, [...(byAppointment.get(key) ?? []), payment])
+  }
+
+  for (const [appointmentId, visitPayments] of byAppointment) {
+    const { patientId } = visitPayments[0]
+    const links = visitPayments[0].appointment!.budgetItemAppointments
+    const bills = links.some(
+      (l) =>
+        l.role === 'EXECUTED' &&
+        l.budgetItem.totalPrice.toNumber() > 0 &&
+        l.budgetItem.budget.isActive &&
+        l.budgetItem.budget.patientId === patientId
+    )
+    if (bills) continue
+
+    const scheduled = links.filter(
+      (l) => l.role === 'SCHEDULED' && l.budgetItem.status !== 'CANCELLED'
+    )
+    const budgets = new Map(scheduled.map((l) => [l.budgetItem.budgetId, l.budgetItem.budget]))
+    if (budgets.size === 0) continue
+
+    const amountCents = visitPayments.reduce((sum, p) => sum + toCents(p.amount.toNumber()), 0)
+    if (budgets.size > 1) {
+      result.ambiguous.push({
+        patientId,
+        appointmentId,
+        paymentIds: visitPayments.map((p) => p.id),
+        amount: fromCents(amountCents),
+        budgetIds: [...budgets.keys()].sort(),
+      })
+      continue
+    }
+
+    const [[budgetId, budget]] = budgets
+    if (!budget.isActive || budget.patientId !== patientId) continue
+    const open = budget.status !== 'COMPLETED' && budget.status !== 'CANCELLED'
+    const reservations = result.byPatient.get(patientId) ?? new Map<string, BudgetReservation>()
+    const current = reservations.get(budgetId)
+    reservations.set(budgetId, {
+      amount: fromCents(toCents(current?.amount ?? 0) + amountCents),
+      open,
+    })
+    result.byPatient.set(patientId, reservations)
+  }
+  return result
+}
+
+/**
+ * Task #757: merge one patient's visit-payment reservations into their
+ * explicit (budgetId-carrying) ones, summing per budget in cents. `open`
+ * keeps the explicit side's value when both exist: it is the same budget, so
+ * both sides computed the same test. Pure; neither input is mutated.
+ */
+export function mergeVisitPaymentReservations(
+  explicit: ReadonlyMap<string, BudgetReservation>,
+  visit: ReadonlyMap<string, BudgetReservation>
+): Map<string, BudgetReservation> {
+  const merged = new Map<string, BudgetReservation>(explicit)
+  for (const [budgetId, reservation] of visit) {
+    const current = merged.get(budgetId)
+    merged.set(budgetId, {
+      amount: fromCents(toCents(current?.amount ?? 0) + toCents(reservation.amount)),
+      open: current ? current.open : reservation.open,
+    })
+  }
+  return merged
+}
+
+/**
  * Get all billable items for a patient, ordered by date ASC (for FIFO).
  * Exported so callers (e.g. appointment.service) can compute the
  * allocation without duplicating the query.
