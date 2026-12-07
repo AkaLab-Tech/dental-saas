@@ -33,10 +33,21 @@ async function anyDoctor(tag: string): Promise<{ id: string }> {
 }
 
 /**
+ * A start time no other spec, earlier attempt or retry can occupy: a day in 2060-2160 picked from the
+ * current second (plus the retry index), and an hour that is fixed per test so the two tests of this
+ * file never share a slot. The doctor may be reused (10-doctor cap), so the slot itself must be unique.
+ */
+function uniqueSlot(retry: number, hour: number): Date {
+  const dayOffset = (Math.floor(Date.now() / 1000) + retry * 7919) % 36500
+  const start = new Date(Date.UTC(2060, 0, 1 + dayOffset, hour, 0, 0, 0))
+  return start
+}
+
+/**
  * Visit payment on account of an in-progress budget (#757, part 3).
  * Synthetic patient per run, opened by id; no list position is used.
  */
-test('visit payment on account: form hint, patient header and budget card', async ({ authedPage: page }) => {
+test('visit payment on account: form hint, patient header and budget card', async ({ authedPage: page }, testInfo) => {
   const tag = `${Date.now()}`
   const lastName = `APagarCuenta${tag}`
   const patientId: string = (await api('POST', '/patients', { firstName: 'E2E', lastName })).id
@@ -52,8 +63,7 @@ test('visit payment on account: form hint, patient header and budget card', asyn
     i.description.startsWith('Primera')
   )!
   // Execute the first phase through a real appointment so the treatment is "in progress".
-  const start = new Date()
-  start.setHours(9, 0, 0, 0)
+  const start = uniqueSlot(testInfo.retry, 9)
   const appt = await api('POST', '/appointments', {
     patientId,
     doctorId: doctor.id,
@@ -82,7 +92,7 @@ test('visit payment on account: form hint, patient header and budget card', asyn
   await page.screenshot({ path: path.join(SHOTS, '757-appointment-form-on-account-hint.png') })
 })
 
-test('patient header and budget card show on-account figures', async ({ authedPage: page }) => {
+test('patient header and budget card show on-account figures', async ({ authedPage: page }, testInfo) => {
   const tag = `${Date.now()}`
   const lastName = `EnCurso${tag}`
   const patientId: string = (await api('POST', '/patients', { firstName: 'E2E', lastName })).id
@@ -97,8 +107,7 @@ test('patient header and budget card show on-account figures', async ({ authedPa
   const itemA = (budget.items as { id: string; description: string }[]).find((i) =>
     i.description.startsWith('Fase A')
   )!
-  const start = new Date()
-  start.setHours(9, 0, 0, 0)
+  const start = uniqueSlot(testInfo.retry, 14)
   const appt = await api('POST', '/appointments', {
     patientId,
     doctorId: doctor.id,
