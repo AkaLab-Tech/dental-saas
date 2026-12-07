@@ -86,6 +86,17 @@ export interface AccountStatement {
   advancesHeld?: number
   /** Task #529: one row per budget this patient has advances reserved to. */
   reservedAdvances?: ReservedAdvanceBalance[]
+  /** Task #757: in-progress treatments with money paid on account. Absent when none. */
+  treatmentsInProgress?: TreatmentInProgress[]
+}
+
+/** Mirrors apps/api's statement `treatmentsInProgress` row. */
+export interface TreatmentInProgress {
+  budgetId: string
+  createdAt: string
+  total: number
+  paidOnAccount: number
+  leftToPay: number
 }
 
 /** Mirrors apps/api's ReservedAdvanceBalance. */

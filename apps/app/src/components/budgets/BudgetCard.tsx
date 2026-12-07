@@ -235,9 +235,11 @@ export function BudgetCard({ budget, patientId, onDelete }: BudgetCardProps) {
               ['budgets.moneyCovered', budget.money.covered],
               ['budgets.moneyRemaining', budget.money.remaining],
               ['budgets.moneyNotBilled', budget.money.notBilled],
+              ['budgets.moneyPaidOnAccount', budget.money.paidOnAccount],
+              ['budgets.moneyLeftToPay', Math.max(0, budget.money.leftToPay)],
             ] as const
           ).map(([key, amount]) => (
-            <div key={key} className="flex items-baseline gap-1.5">
+            <div key={key} data-testid={`budget-${key}`} className="flex items-baseline gap-1.5">
               <dt className="text-gray-500">{t(key)}</dt>
               <dd className="font-medium text-gray-900">{formatCurrency(amount, currency)}</dd>
             </div>

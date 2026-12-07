@@ -88,7 +88,7 @@ function makeBudget(overrides: Partial<Budget> = {}): Budget {
     notes: null,
     validUntil: null,
     totalAmount: '250.00',
-    money: { total: 100, billed: 50, covered: 30, remaining: 20, notBilled: 50 },
+    money: { total: 100, billed: 50, covered: 30, remaining: 20, notBilled: 50, held: 0, paidOnAccount: 30, leftToPay: 70 },
     publicToken: null,
     publicTokenExpiresAt: null,
     isActive: true,
