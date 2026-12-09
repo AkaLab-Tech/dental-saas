@@ -38,7 +38,8 @@ This guide covers deploying the Alveo System monorepo to Coolify using Docker Co
 │              ┌──────────────┴──────────────┐                    │
 │              ▼                             ▼                    │
 │       ┌─────────────┐              ┌─────────────┐              │
-│       │  postgres   │              │    redis    │              │
+│       │dental-      │              │dental-redis │              │
+│       │postgres     │              │             │              │
 │       │   :5432     │              │   :6379     │              │
 │       │  (internal) │              │  (internal) │              │
 │       └─────────────┘              └─────────────┘              │
@@ -50,8 +51,8 @@ This guide covers deploying the Alveo System monorepo to Coolify using Docker Co
 | ------------ | ----------------- | ------------- | ----------- |
 | **web**      | nginx + React     | 8080          | Via Traefik |
 | **api**      | Node.js + Express | 5001          | Via Traefik |
-| **postgres** | PostgreSQL 16     | 5432          | No          |
-| **redis**    | Redis 7           | 6379          | No          |
+| **dental-postgres** | PostgreSQL 16 | 5432       | No          |
+| **dental-redis**    | Redis 7       | 6379       | No          |
 
 > **Important:** Coolify uses Traefik as its reverse proxy. Services should NOT expose ports directly in `docker-compose.yml`. Traefik routes traffic based on domain configuration.
 

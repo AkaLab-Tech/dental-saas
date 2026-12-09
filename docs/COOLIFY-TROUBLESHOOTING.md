@@ -19,6 +19,7 @@ Logs de la API entre deploys (journald): ver [LOGS.md](LOGS.md).
 | #35 | Use VITE_API_URL for health check     | HomePage llamaba a `/api/health` relativo al frontend          |
 | #36 | Allow http in CSP for staging         | CSP bloqueaba conexiones HTTP al API en staging                |
 | #20 | Fix VITE_API_URL inconsistency        | Admin setup 404 - API clients usaban URL inconsistente         |
+| #756 | Use unique hostname `dental-redis`   | DNS conflict con `coolify-redis` que responde a `redis`; WRONGPASS |
 
 ---
 
@@ -76,6 +77,30 @@ services:
     environment:
       DATABASE_URL: postgresql://...@dental-postgres:5432/...  # Usar hostname único
 ```
+
+---
+
+### 2b. DNS Conflict: redis hostname
+
+**Síntomas:**
+- `journalctl -t alveodent-api` muestra errores `WRONGPASS` de Redis
+- El rate limiter cae al almacenamiento en memoria (FallbackStore, por proceso)
+
+**Causa Raíz:**
+En la red `coolify`, `redis` resuelve a `coolify-redis` (el Redis interno de Coolify), que rechaza la contraseña de la app.
+
+**Diagnóstico:**
+```bash
+# Desde el contenedor del api (no imprime secretos)
+docker exec <api-container> getent hosts redis
+# Con el conflicto: IP de coolify-redis, NO la de tu Redis
+docker exec <api-container> getent hosts dental-redis
+```
+
+**Solución:**
+El servicio se llama `dental-redis` en `docker-compose.yml` y `REDIS_URL` apunta a `@dental-redis:6379` (igual que `dental-postgres`). El volumen `redis_data` no cambia.
+
+Redis fue el único nombre genérico en colisión que afecta el comportamiento: `api`, `web` y `app` también están en la red `coolify`, pero nada los resuelve por nombre.
 
 ---
 
