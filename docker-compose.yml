@@ -27,7 +27,7 @@ services:
       retries: 5
       start_period: 30s
 
-  redis:
+  dental-redis:
     image: redis:7-alpine
     restart: unless-stopped
     # SECURITY NOTE: The password will be visible in `docker inspect`.
@@ -69,7 +69,8 @@ services:
       # NOTE: Passwords should use alphanumeric characters only to avoid URL encoding issues
       # IMPORTANT: Using "dental-postgres" as hostname to avoid conflicts with Coolify's postgres service
       DATABASE_URL: postgresql://${POSTGRES_USER:-dental_preview}:${POSTGRES_PASSWORD:-preview_password_not_for_production}@dental-postgres:5432/${POSTGRES_DB:-dental_preview}?schema=public
-      REDIS_URL: redis://:${REDIS_PASSWORD:-preview_redis_password}@redis:6379
+      # Using dental-redis as hostname to avoid conflicts with Coolify's coolify-redis on the coolify network (#756).
+      REDIS_URL: redis://:${REDIS_PASSWORD:-preview_redis_password}@dental-redis:6379
       # CORS_ORIGIN must match the public URL of the frontend in production.
       # Expected format: "https://example.com" (no trailing slash).
       # Do NOT use localhost values (e.g. http://localhost:5001) in production.
@@ -88,7 +89,7 @@ services:
     depends_on:
       dental-postgres:
         condition: service_healthy
-      redis:
+      dental-redis:
         condition: service_healthy
     networks:
       - dental-network
