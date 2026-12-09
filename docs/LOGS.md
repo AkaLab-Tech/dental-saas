@@ -12,6 +12,38 @@ the **current** container. The history across deploys is in journald.
 Each line carries a full date, time and UTC offset (`2026-11-21 15:04:05.123 +0000`) and no ANSI
 colour codes. Colour is only enabled when stdout is a terminal (see `apps/api/src/utils/logger.ts`).
 
+Each log call is one journal line (`singleLine`, with `pid` and `hostname` dropped). Previously an
+entry with an error took about 15 lines and every request log call took 3. An `err` is printed as
+one JSON object with the stack's newlines escaped as `\n` (`errorLikeObjectKeys` is empty, so
+pino-pretty does not expand it into a multi-line block).
+
+### What is redacted
+
+pino replaces these with `[Redacted]` before the line is written: `err.command.args` (ioredis
+attaches the failed command to its errors, and for `AUTH` the args are the Redis password),
+`*.command.args`, `password`, `token`, `refreshToken` (top level and one level deep), and
+`req.headers.authorization` / `req.headers.cookie`. The list lives in `redactOptions` in
+`apps/api/src/utils/logger.ts`.
+
+### Repeated errors are throttled
+
+The Redis client reports errors through `createErrorThrottle` (`apps/api/src/utils/error-throttle.ts`).
+The first occurrence of an error message is logged in full; identical repeats are counted and
+summarised at most once per 60 s (`Redis client error repeated N times in the last 60s: <message>`).
+A different message is logged immediately. `Redis client ready` is logged when the connection is
+established, and resets the throttle.
+
+### Requests that are not logged
+
+Successful `GET /api/health` and `OPTIONS` requests are not logged. A failing health check (503)
+logs a `warn` line from the route.
+
+### History from before this change
+
+Lines written before this change keep the 3-line shape. They also still contain the old Redis
+password in the `WRONGPASS` entries until the journal rotates them out, so treat that password as
+exposed and rotate it.
+
 Only `api` uses journald. `web`, `app`, `db-backup`, `dental-postgres` and `redis` keep their
 current logging, and `docker-compose.dev.yml` is unchanged.
 
@@ -38,8 +70,20 @@ systemd-analyze cat-config systemd/journald.conf   # the drop-in must appear, la
 journalctl --disk-usage
 ```
 
-Both settings are needed. 4G holds about 190 days at 21 MB/day, or about 100 days at ~40 MB/day once
-the API's lines are added. `SystemMaxFileSize=100M`, `MaxFileSec=1day` and `Compress=yes` stay as
+Both settings are needed. Measured on 2026-12-09 over 10-minute windows, `alveodent-api` was about
+97% of the host journal:
+
+| Window | API lines per 10 min |
+|---|---|
+| Before #756 (ioredis `WRONGPASS` every ~2 s, about 96% of the lines, ~15 lines each) | 4,647 |
+| After #756 (mostly `GET /api/health`, 3 lines each, plus clinic traffic) | 180-319 |
+| After this change (one line per call, no health or `OPTIONS` logs) | expected to be a small fraction of the previous row; re-measure with the probe below |
+
+`SystemMaxUse=4G` held about 100 days at the ~40 MB/day the earlier estimate gave for the host with
+the API's lines. At the new rate the host-wide figure falls toward the ~21 MB/day it had without
+the API, so 4G holds about 190 days and `MaxRetentionSec=100day` becomes the effective limit. Check
+the real figure after deploy: `journalctl -t alveodent-api --since "10 min ago" | wc -l` and
+`journalctl --disk-usage`. `SystemMaxFileSize=100M`, `MaxFileSec=1day` and `Compress=yes` stay as
 they are in `/etc/systemd/journald.conf`.
 
 ### Effect on the rest of the host

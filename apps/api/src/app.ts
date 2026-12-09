@@ -20,6 +20,7 @@ import { attachmentsRouter, fileRouter } from './routes/attachments.js'
 import { errorHandler } from './middleware/error-handler.js'
 import { requireAuthWithTenant, requireAuthWithTokenParam, requireTenant } from './middleware/auth.js'
 import { logger } from './utils/logger.js'
+import { shouldLogRequest } from './middleware/request-log.js'
 import { env } from './config/env.js'
 
 export const app: Express = express()
@@ -49,7 +50,7 @@ app.set('json replacer', (_key: string, value: unknown) =>
 
 // Request logging
 app.use((req, _res, next) => {
-  logger.info({ method: req.method, url: req.url }, 'Incoming request')
+  if (shouldLogRequest(req)) logger.info({ method: req.method, url: req.url }, 'Incoming request')
   next()
 })
 

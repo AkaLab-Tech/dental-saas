@@ -1,6 +1,7 @@
 import { Redis } from 'ioredis'
 import { env } from './env.js'
 import { logger } from '../utils/logger.js'
+import { createErrorThrottle } from '../utils/error-throttle.js'
 
 let client: Redis | null | undefined
 
@@ -62,8 +63,18 @@ export function getRedisClient(): Redis | null {
     commandTimeout: 500,
   })
 
-  client.on('error', (error: Error) => {
-    logger.error({ err: error }, 'Redis client error')
+  // A dead or misconfigured Redis re-emits the same error on every retry; log it once per
+  // minute with a count instead of one multi-line entry every couple of seconds.
+  const errorThrottle = createErrorThrottle({
+    windowMs: 60_000,
+    onFirst: (error) => logger.error({ err: error }, 'Redis client error'),
+    onSummary: (message, count) =>
+      logger.error(`Redis client error repeated ${count} times in the last 60s: ${message}`),
+  })
+  client.on('error', (error: Error) => errorThrottle.report(error))
+  client.on('ready', () => {
+    errorThrottle.reset()
+    logger.info('Redis client ready')
   })
 
   client.connect().catch((error: Error) => {
