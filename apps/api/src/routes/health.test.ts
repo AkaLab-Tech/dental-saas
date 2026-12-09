@@ -39,11 +39,14 @@ describe('GET /api/health (unit, mocked DB)', () => {
 
   it('returns 503 {status: unhealthy} when SELECT 1 throws', async () => {
     queryRawMock.mockRejectedValue(new Error('connection terminated unexpectedly'))
+    const { logger } = await import('../utils/logger.js')
+    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
     const { app } = await import('../app.js')
 
     const response = await request(app).get('/api/health')
 
     expect(response.status).toBe(503)
+    expect(warnSpy).toHaveBeenCalledTimes(1)
     expect(response.body.status).toBe('unhealthy')
     expect(typeof response.body.timestamp).toBe('string')
     expect(typeof response.body.uptime).toBe('number')
