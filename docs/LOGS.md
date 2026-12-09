@@ -77,12 +77,19 @@ Both settings are needed. Measured on 2026-12-09 over 10-minute windows, `alveod
 |---|---|
 | Before #756 (ioredis `WRONGPASS` every ~2 s, about 96% of the lines, ~15 lines each) | 4,647 |
 | After #756 (mostly `GET /api/health`, 3 lines each, plus clinic traffic) | 180-319 |
-| After this change (one line per call, no health or `OPTIONS` logs) | expected to be a small fraction of the previous row; re-measure with the probe below |
+| After #764 (one line per call, no health or `OPTIONS` logs): 16:30-16:40 UTC, no clinic traffic | 0 |
+| After #764: average over 16:16-19:38 UTC, startup included (1,135 lines in ~3 h 22 min) | ~56 |
+
+The rows after #764 were measured on 2026-12-09 on the container started at 16:16 UTC. A request
+made from inside the container was checked to reach the journal as a single line, so the zero
+window is silence, not lost logging. At ~56 lines per 10 min the API writes about 8,000 lines a day.
+In the 13:00-14:00 UTC sample, every other host unit together wrote about 1,000 entries an hour,
+roughly 24,000 a day, so the API is now a minority of the host journal.
 
 `SystemMaxUse=4G` held about 100 days at the ~40 MB/day the earlier estimate gave for the host with
-the API's lines. At the new rate the host-wide figure falls toward the ~21 MB/day it had without
-the API, so 4G holds about 190 days and `MaxRetentionSec=100day` becomes the effective limit. Check
-the real figure after deploy: `journalctl -t alveodent-api --since "10 min ago" | wc -l` and
+the API's lines. With the API at ~8,000 lines a day the host-wide figure falls toward the ~21 MB/day
+it had without the API, so 4G holds about 190 days and `MaxRetentionSec=100day` is the effective
+limit. To re-check: `journalctl -t alveodent-api --since "10 min ago" | wc -l` and
 `journalctl --disk-usage`. `SystemMaxFileSize=100M`, `MaxFileSec=1day` and `Compress=yes` stay as
 they are in `/etc/systemd/journald.conf`.
 
