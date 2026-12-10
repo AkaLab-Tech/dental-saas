@@ -231,7 +231,7 @@ describe('PIN Authentication Routes', () => {
       expect(res.status).toBe(200)
     })
 
-    it('should let a base user with no profile set their own PIN (PinSetupModal flow)', async () => {
+    it('should let a base user with no profile set their own PIN', async () => {
       const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
 
       const res = await api()

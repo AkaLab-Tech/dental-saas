@@ -27,7 +27,6 @@ import { useSettingsStore } from '@/stores/settings.store'
 import { useInactivityTimer } from '@/hooks/useInactivityTimer'
 import { useAccountLanguage } from '@/hooks/useAccountLanguage'
 import { LockScreen } from '@/components/auth/LockScreen'
-import { PinSetupModal } from '@/components/auth/PinSetupModal'
 
 const ROLE_LABELS: Record<string, string> = {
   OWNER: 'Owner',
@@ -113,9 +112,6 @@ export function AppLayout() {
       </div>
     )
   }
-
-  // Show PIN setup modal when auto-lock is enabled but user has no PIN
-  const showPinSetup = autoLockMinutes > 0 && user?.hasPinSet === false
 
   const handleLogout = async () => {
     try {
@@ -274,8 +270,6 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
-
-      {showPinSetup && <PinSetupModal />}
     </div>
   )
 }

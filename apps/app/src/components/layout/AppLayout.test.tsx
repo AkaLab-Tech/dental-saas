@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, beforeAll, afterEach, type Mock } from 'vitest'
 import { render, screen, act, fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import i18n from 'i18next'
 import '@/i18n'
 import { AppLayout } from './AppLayout'
@@ -32,9 +32,6 @@ vi.mock('@/hooks/useInactivityTimer', () => ({
 }))
 vi.mock('@/components/auth/LockScreen', () => ({
   LockScreen: () => <div data-testid="lock-screen" />,
-}))
-vi.mock('@/components/auth/PinSetupModal', () => ({
-  PinSetupModal: () => <div data-testid="pin-setup-modal" />,
 }))
 vi.mock('@/lib/api', () => ({
   authApi: { logout: vi.fn() },
@@ -281,6 +278,40 @@ describe('AppLayout', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Cerrar menú' }))
       expect(aside.classList.contains('-translate-x-full')).toBe(true)
       expect(aside.classList.contains('flex-col')).toBe(true)
+    })
+  })
+
+  // Task #770 — AppLayout used to render a blocking PinSetupModal whenever
+  // auto-lock was on and the signed-in user had no PIN. The lock screen (#743)
+  // now opens a PIN-less profile directly, so nothing may block the app.
+  describe('no forced PIN setup (#770)', () => {
+    it('renders the page content with no PIN-setup dialog or overlay when auto-lock is on and the user has no PIN', () => {
+      mockLockStoreState({ autoLockMinutes: 5 })
+      ;(useAuthStore as unknown as Mock).mockReturnValue({
+        isAuthenticated: true,
+        user: { ...mockUser, hasPinSet: false },
+        logout: vi.fn(),
+        refreshToken: 'refresh-token',
+      })
+
+      const { container } = render(
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<AppLayout />}>
+              <Route index element={<div data-testid="page-content">Page body</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(screen.getByTestId('page-content')).toHaveTextContent('Page body')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByText('Configura tu PIN')).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('Se requiere un PIN de 4 dígitos para el bloqueo automático de la sesión.')
+      ).not.toBeInTheDocument()
+      expect(container.querySelector('.fixed.inset-0.z-\\[110\\]')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Bloquear' })).toBeInTheDocument()
     })
   })
 
