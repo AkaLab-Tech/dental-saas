@@ -187,6 +187,64 @@ describe('PIN Authentication Routes', () => {
       expect(res.status).toBe(403)
     })
 
+    // Task #742: "self" is the effective actor (the active profile), not the
+    // base login the profile runs on. The base login here is the OWNER's.
+    it('should reject a STAFF profile setting the PIN of the base login (#427 class)', async () => {
+      const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
+      const staffProfile = generateProfileToken(staffUserId, tenantId, 'STAFF')
+
+      const res = await api()
+        .put(`/api/users/${ownerUserId}/pin`)
+        .set('Authorization', `Bearer ${baseOwnerToken}`)
+        .set('X-Profile-Token', staffProfile)
+        .send({ pin: '4321' })
+
+      expect(res.status).toBe(403)
+      const owner = await prisma.user.findUnique({ where: { id: ownerUserId } })
+      expect(owner?.pinHash).toBeNull()
+    })
+
+    it('should let a STAFF profile on the owner base login set its own PIN', async () => {
+      const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
+      const staffProfile = generateProfileToken(staffUserId, tenantId, 'STAFF')
+
+      const res = await api()
+        .put(`/api/users/${staffUserId}/pin`)
+        .set('Authorization', `Bearer ${baseOwnerToken}`)
+        .set('X-Profile-Token', staffProfile)
+        .send({ pin: '2468' })
+
+      expect(res.status).toBe(200)
+      expect(res.body.success).toBe(true)
+    })
+
+    it('should let an ADMIN profile set another user PIN from Usuarios', async () => {
+      const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
+      const adminProfile = generateProfileToken(adminUserId, tenantId, 'ADMIN')
+
+      const res = await api()
+        .put(`/api/users/${staffUserId}/pin`)
+        .set('Authorization', `Bearer ${baseOwnerToken}`)
+        .set('X-Profile-Token', adminProfile)
+        .send({ pin: '1357' })
+
+      expect(res.status).toBe(200)
+    })
+
+    it('should let a base user with no profile set their own PIN (PinSetupModal flow)', async () => {
+      const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
+
+      const res = await api()
+        .put(`/api/users/${ownerUserId}/pin`)
+        .set('Authorization', `Bearer ${baseOwnerToken}`)
+        .send({ pin: '8642' })
+
+      expect(res.status).toBe(200)
+      const owner = await prisma.user.findUnique({ where: { id: ownerUserId } })
+      expect(owner?.pinHash).not.toBeNull()
+      await prisma.user.update({ where: { id: ownerUserId }, data: { pinHash: null } })
+    })
+
     it('should reject invalid PIN format', async () => {
       const res = await api()
         .put(`/api/users/${staffUserId}/pin`)

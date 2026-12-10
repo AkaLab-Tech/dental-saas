@@ -403,11 +403,12 @@ const pinSchema = z.object({
 usersRouter.put('/:id/pin', async (req, res, next) => {
   try {
     const tenantId = req.user!.tenantId
-    const requestingUserId = req.user!.userId
+    const actorUserId = req.user!.profileUserId || req.user!.userId
     const { id } = req.params
 
-    // Self-service or ADMIN+ can set PIN for others
-    const isSelf = id === requestingUserId
+    // Self-service or ADMIN+ can set PIN for others. "Self" is the effective actor
+    // (the active profile), not the base login the profile runs on.
+    const isSelf = id === actorUserId
     if (!isSelf && !hasMinRole(req.user!.role, 'ADMIN')) {
       return res.status(403).json({
         success: false,
