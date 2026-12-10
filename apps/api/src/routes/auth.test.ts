@@ -1664,4 +1664,48 @@ describe('Task #425: pin-login rate limiting', () => {
       })
     expect(login.status).toBe(200)
   })
+
+  // Task #743: /open-profile checks no secret, so it must neither spend nor
+  // reset either pin-login bucket, and it must never 429 itself.
+  it('does not consume or reset the pin-login target/session buckets when /open-profile is called', async () => {
+    const noPinId = await createUser('pin-rl-no-pin@test.com', 'STAFF')
+    const openProfile = (userId: string) =>
+      api()
+        .post('/api/auth/open-profile')
+        .set('Authorization', `Bearer ${callerToken}`)
+        .send({ userId })
+
+    // Target bucket: 9 of 10 failures spent, then interleaved open-profile
+    // calls (409 on the PIN-protected target, 200 on the PIN-less one, 401 on
+    // an unknown id). If any of them consumed the bucket, the 10th failure
+    // would already be 429; if any reset it, the 11th would not be.
+    for (let i = 0; i < 9; i++) {
+      expect((await pinAttempt(targetAId, wrongPin)).status).toBe(401)
+    }
+    for (let i = 0; i < 5; i++) {
+      const protectedTarget = await openProfile(targetAId)
+      expect(protectedTarget.status).toBe(409)
+      expect(protectedTarget.body.error.code).toBe('PIN_REQUIRED')
+      expect((await openProfile(noPinId)).status).toBe(200)
+      expect((await openProfile('no-such-profile')).status).toBe(401)
+    }
+    expect((await pinAttempt(targetAId, wrongPin)).status).toBe(401)
+    expect((await pinAttempt(targetAId, wrongPin)).status).toBe(429)
+
+    // /open-profile is not throttled by the exhausted buckets either.
+    expect((await openProfile(targetAId)).status).toBe(409)
+    expect((await openProfile(noPinId)).status).toBe(200)
+
+    // Session bucket: 29 failures against distinct unknown targets, open-profile
+    // calls in between, then the 30th is still 401 and the 31st is 429.
+    await pinLoginTargetRateLimitStore.resetAll()
+    await pinLoginSessionRateLimitStore.resetAll()
+    for (let i = 0; i < 29; i++) {
+      expect((await pinAttempt(`session-bucket-${i}`, wrongPin)).status).toBe(401)
+      if (i % 5 === 0) expect((await openProfile(noPinId)).status).toBe(200)
+    }
+    expect((await pinAttempt('session-bucket-29', wrongPin)).status).toBe(401)
+    expect((await pinAttempt('session-bucket-30', wrongPin)).status).toBe(429)
+    expect((await openProfile(noPinId)).status).toBe(200)
+  }, 120_000)
 })

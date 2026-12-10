@@ -1017,6 +1017,78 @@ authRouter.post(
   }
 )
 
+// POST /api/auth/open-profile - Open a profile that has no PIN (requires JWT)
+//
+// Product decision of 2026-12-02: a profile with no PIN is entered directly
+// from the lock screen, with no PIN to choose first. Accepted exposure (the
+// #427 class): anyone holding the base session can act as any PIN-less profile
+// of the tenant. Nothing secret is checked here, so no limiter: a refusal only
+// reveals hasPinSet, which GET /profiles already returns. The #425 limiters
+// stay on /pin-login only.
+const openProfileSchema = z.object({ userId: z.string().min(1) })
+
+authRouter.post('/open-profile', requireAuth, async (req, res, next) => {
+  try {
+    const parse = openProfileSchema.safeParse(req.body)
+    if (!parse.success) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          message: 'Invalid payload',
+          code: 'INVALID_PAYLOAD',
+          details: parse.error.errors,
+        },
+      })
+    }
+
+    const user = await prisma.user.findFirst({
+      where: {
+        id: parse.data.userId,
+        tenantId: req.user!.tenantId,
+        isActive: true,
+        role: { not: 'SUPER_ADMIN' },
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        role: true,
+        avatar: true,
+        pinHash: true,
+      },
+    })
+
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: { message: 'Invalid credentials', code: 'INVALID_CREDENTIALS' },
+      })
+    }
+
+    if (user.pinHash) {
+      return res.status(409).json({
+        success: false,
+        error: { message: 'PIN required', code: 'PIN_REQUIRED' },
+      })
+    }
+
+    const profileToken = generateProfileToken({
+      profileUserId: user.id,
+      role: user.role,
+      tenantId: req.user!.tenantId,
+    })
+
+    const { pinHash, ...userData } = user
+
+    res.json({
+      profileToken,
+      user: { ...userData, hasPinSet: !!pinHash },
+    })
+  } catch (e) {
+    next(e)
+  }
+})
+
 // POST /api/auth/setup-pin - Set PIN for first time (requires JWT)
 const setupPinSchema = z.object({
   userId: z.string().min(1),

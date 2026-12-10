@@ -348,6 +348,174 @@ describe('PIN Authentication Routes', () => {
   })
 
   // ==========================================
+  // POST /api/auth/open-profile (requires JWT) - task #743
+  // ==========================================
+
+  describe('POST /api/auth/open-profile', () => {
+    let noPinUserId: string
+    let pinUserId: string
+    let inactiveUserId: string
+    let superAdminId: string
+    let otherTenantId: string
+    let otherTenantUserId: string
+    let patientId: string
+
+    const openProfile = (userId: unknown, token: string = adminToken) =>
+      api().post('/api/auth/open-profile').set('Authorization', `Bearer ${token}`).send({ userId })
+
+    beforeAll(async () => {
+      const hashedPassword = await hashPassword('Password123!')
+      const mk = (email: string, extra: Record<string, unknown>) =>
+        prisma.user.create({
+          data: {
+            tenantId,
+            email,
+            firstName: 'Open',
+            lastName: 'Profile',
+            passwordHash: hashedPassword,
+            role: 'CLINIC_ADMIN',
+            ...extra,
+          },
+        })
+      noPinUserId = (await mk('open-nopin@pin-test.com', {})).id
+      pinUserId = (await mk('open-pin@pin-test.com', { pinHash: await hashPassword('4321') })).id
+      inactiveUserId = (await mk('open-inactive@pin-test.com', { isActive: false })).id
+      superAdminId = (await mk('open-super@pin-test.com', { role: 'SUPER_ADMIN' })).id
+
+      const other = await prisma.tenant.create({
+        data: { name: 'Other Clinic 743', slug: `test-pin-other-${Date.now()}` },
+      })
+      otherTenantId = other.id
+      otherTenantUserId = (
+        await prisma.user.create({
+          data: {
+            tenantId: otherTenantId,
+            email: 'open-other@pin-test.com',
+            firstName: 'Other',
+            lastName: 'Tenant',
+            passwordHash: hashedPassword,
+            role: 'STAFF',
+          },
+        })
+      ).id
+
+      const patient = await prisma.patient.create({
+        data: { tenantId, firstName: 'Open', lastName: 'Patient' },
+      })
+      patientId = patient.id
+    })
+
+    afterAll(async () => {
+      await prisma.patientPaymentEvent.deleteMany({ where: { payment: { patientId } } })
+      await prisma.patientPayment.deleteMany({ where: { patientId } })
+      await prisma.patient.deleteMany({ where: { id: patientId } })
+      await prisma.user.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.tenantSettings.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.tenant.delete({ where: { id: otherTenantId } })
+    })
+
+    it('returns a profileToken and the pin-login user shape for a profile with no PIN', async () => {
+      const res = await openProfile(noPinUserId)
+
+      expect(res.status).toBe(200)
+      expect(typeof res.body.profileToken).toBe('string')
+      expect(res.body).not.toHaveProperty('accessToken')
+      expect(res.body).not.toHaveProperty('refreshToken')
+      expect(res.body.user).toEqual({
+        id: noPinUserId,
+        firstName: 'Open',
+        lastName: 'Profile',
+        role: 'CLINIC_ADMIN',
+        avatar: null,
+        hasPinSet: false,
+      })
+      expect(JSON.stringify(res.body)).not.toContain('pinHash')
+    })
+
+    it('carries the opened profile id, role and tenant in the token', async () => {
+      const res = await openProfile(noPinUserId)
+      const decoded = JSON.parse(
+        Buffer.from(res.body.profileToken.split('.')[1], 'base64url').toString()
+      )
+      expect(decoded.profileUserId).toBe(noPinUserId)
+      expect(decoded.role).toBe('CLINIC_ADMIN')
+      expect(decoded.tenantId).toBe(tenantId)
+      expect(decoded.type).toBe('profile')
+    })
+
+    it('answers 409 PIN_REQUIRED, with no token, for a profile that has a PIN', async () => {
+      const res = await openProfile(pinUserId)
+
+      expect(res.status).toBe(409)
+      expect(res.body.error.code).toBe('PIN_REQUIRED')
+      expect(res.body).not.toHaveProperty('profileToken')
+    })
+
+    it.each([
+      ['unknown id', () => 'nonexistent-user'],
+      ['inactive user', () => inactiveUserId],
+      ['SUPER_ADMIN', () => superAdminId],
+      ['user of another tenant', () => otherTenantUserId],
+    ])('answers 401 INVALID_CREDENTIALS, with no token, for %s', async (_label, id) => {
+      const res = await openProfile(id())
+
+      expect(res.status).toBe(401)
+      expect(res.body.error.code).toBe('INVALID_CREDENTIALS')
+      expect(res.body).not.toHaveProperty('profileToken')
+    })
+
+    it.each([
+      ['missing userId', undefined],
+      ['empty userId', ''],
+      ['non-string userId', 123],
+    ])('answers 400 INVALID_PAYLOAD for %s', async (_label, userId) => {
+      const res = await openProfile(userId)
+
+      expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('INVALID_PAYLOAD')
+    })
+
+    it('answers 401 without a base session JWT', async () => {
+      const res = await api().post('/api/auth/open-profile').send({ userId: noPinUserId })
+
+      expect(res.status).toBe(401)
+      expect(res.body).not.toHaveProperty('profileToken')
+    })
+
+    it('records createdBy as the opened profile, not the base login user', async () => {
+      const opened = await openProfile(noPinUserId)
+      expect(opened.status).toBe(200)
+
+      const created = await api()
+        .post(`/api/patients/${patientId}/payments`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('X-Profile-Token', opened.body.profileToken)
+        .send({ amount: 15, date: new Date().toISOString() })
+      expect(created.status).toBe(201)
+
+      const row = await prisma.patientPayment.findUniqueOrThrow({ where: { id: created.body.data.id } })
+      expect(row.createdBy).toBe(noPinUserId)
+      expect(row.createdBy).not.toBe(adminUserId)
+    })
+
+    it('pin-login without a pin is still 400 INVALID_PAYLOAD and a wrong PIN is still 401', async () => {
+      const missing = await api()
+        .post('/api/auth/pin-login')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ userId: pinUserId })
+      expect(missing.status).toBe(400)
+      expect(missing.body.error.code).toBe('INVALID_PAYLOAD')
+
+      const wrong = await api()
+        .post('/api/auth/pin-login')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ userId: pinUserId, pin: '0000' })
+      expect(wrong.status).toBe(401)
+      expect(wrong.body.error.code).toBe('INVALID_CREDENTIALS')
+    })
+  })
+
+  // ==========================================
   // POST /api/auth/setup-pin (requires JWT)
   // ==========================================
 
