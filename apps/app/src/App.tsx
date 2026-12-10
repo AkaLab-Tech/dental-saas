@@ -15,6 +15,7 @@ import AppointmentsPage from '@pages/appointments/AppointmentsPage'
 import { LabworksPage } from '@pages/labworks/LabworksPage'
 import { ExpensesPage } from '@pages/expenses/ExpensesPage'
 import BudgetDetailPage from '@pages/budgets/BudgetDetailPage'
+import ProfilePage from '@pages/profile/ProfilePage'
 import SettingsPage from '@pages/settings/SettingsPage'
 import { UsersPage } from '@pages/users/UsersPage'
 import ProtectedRoute from '@/components/auth/ProtectedRoute'
@@ -70,6 +71,7 @@ function App() {
         <Route path="/expenses" element={<ExpensesPage />} />
         <Route path="/users" element={<UsersPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
       </Route>
 
       {/* Admin routes (separate auth flow) */}

@@ -11,6 +11,7 @@ import {
   Wallet,
   Settings,
   Shield,
+  UserCircle,
   Lock,
   LogOut,
   Menu,
@@ -219,6 +220,14 @@ export function AppLayout() {
               </p>
             </div>
           </div>
+          <Link
+            to="/profile"
+            onClick={closeSidebar}
+            className="flex items-center gap-2 w-full px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 rounded-lg transition-colors"
+          >
+            <UserCircle className="h-4 w-4" />
+            {t('nav.myProfile')}
+          </Link>
           {autoLockMinutes > 0 && (
             <button
               onClick={handleLock}
