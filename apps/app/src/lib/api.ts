@@ -189,9 +189,6 @@ export interface ProfileUser {
   role: string
   avatar: string | null
   hasPinSet: boolean
-  // Reported by GET /auth/profiles. Optional so an API that predates the
-  // field degrades to the previous behaviour (attempt, then handle the 403).
-  canSetupPin?: boolean
 }
 
 export interface PinLoginPayload {
@@ -201,13 +198,6 @@ export interface PinLoginPayload {
 
 export interface ProfileLoginResponse {
   profileToken: string
-  user: ProfileUser
-}
-
-export interface SetupPinResponse {
-  // Absent when an ADMIN provisions someone else's PIN — provisioning must
-  // not hand back a token for the target user's role.
-  profileToken?: string
   user: ProfileUser
 }
 
@@ -249,8 +239,8 @@ export const authApi = {
     return response.data
   },
 
-  setupPin: async (payload: PinLoginPayload): Promise<SetupPinResponse> => {
-    const response = await apiClient.post<SetupPinResponse>('/auth/setup-pin', payload)
+  openProfile: async (payload: { userId: string }): Promise<ProfileLoginResponse> => {
+    const response = await apiClient.post<ProfileLoginResponse>('/auth/open-profile', payload)
     return response.data
   },
 }

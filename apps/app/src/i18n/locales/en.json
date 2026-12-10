@@ -1272,6 +1272,7 @@
     "wrongPin": "Wrong PIN. Try again.",
     "pinNotConfigured": "PIN not configured. Contact an administrator.",
     "noPinShort": "No PIN",
+    "openProfileError": "Could not open the profile. Try again.",
     "fullLogout": "Full logout",
     "profilesError": "Could not refresh the profiles. The list shown may be out of date and cannot be selected. Retry to continue.",
     "retry": "Retry"
@@ -1283,9 +1284,7 @@
     "confirmPin": "Confirm your PIN",
     "mismatch": "PINs don't match. Try again.",
     "saveError": "Error saving PIN. Try again.",
-    "startOver": "Start over",
-    "provisionedEnterToContinue": "PIN set. Enter it to continue.",
-    "provisionNotAllowed": "This profile does not have a PIN yet. Ask an administrator to set it up."
+    "startOver": "Start over"
   },
   "users": {
     "title": "Users",

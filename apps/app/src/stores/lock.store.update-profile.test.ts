@@ -3,7 +3,7 @@ import { useLockStore } from './lock.store'
 import type { ProfileUser } from '@/lib/api'
 
 vi.mock('@/lib/api', () => ({
-  authApi: { getProfiles: vi.fn(), pinLogin: vi.fn(), setupPin: vi.fn() },
+  authApi: { getProfiles: vi.fn(), pinLogin: vi.fn() },
 }))
 
 const a: ProfileUser = { id: 'a', firstName: 'Ana', lastName: 'Paz', role: 'STAFF', avatar: null, hasPinSet: false }

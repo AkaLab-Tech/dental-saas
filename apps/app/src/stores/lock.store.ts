@@ -19,8 +19,8 @@ export interface LockActions {
   setAutoLockMinutes: (minutes: number) => void
   fetchProfiles: () => Promise<void>
   pinLogin: (userId: string, pin: string) => Promise<void>
-  /** Returns true when the caller set up their own PIN (session unlocked with a fresh token). */
-  setupPin: (userId: string, pin: string) => Promise<boolean>
+  /** Enters a profile that has no PIN; rejects with 409 PIN_REQUIRED if it has one. */
+  openProfile: (userId: string) => Promise<void>
   /** Mirrors a self-service change (name, hasPinSet) into the cached profile and the active one. */
   updateProfile: (userId: string, patch: Partial<ProfileUser>) => void
   reset: () => void
@@ -74,30 +74,13 @@ export const useLockStore = create<LockState & LockActions>()(
         }))
       },
 
-      setupPin: async (userId, pin) => {
-        const response = await authApi.setupPin({ userId, pin })
-        // profileToken is only present for self-service setup. When an
-        // ADMIN provisions someone else's PIN, the backend withholds the
-        // token on purpose — the session must stay locked, the admin's own
-        // token/identity must not be touched, and the caller must fall back
-        // to the ordinary pin-login flow to obtain a session for that user.
-        if (response.profileToken) {
-          set((state) => ({
-            profileToken: response.profileToken,
-            activeUser: response.user,
-            isLocked: false,
-            profiles: state.profiles.map((p) =>
-              p.id === userId ? { ...p, hasPinSet: true } : p
-            ),
-          }))
-          return true
-        }
-        set((state) => ({
-          profiles: state.profiles.map((p) =>
-            p.id === userId ? { ...p, hasPinSet: true } : p
-          ),
-        }))
-        return false
+      openProfile: async (userId) => {
+        const response = await authApi.openProfile({ userId })
+        set({
+          profileToken: response.profileToken,
+          activeUser: response.user,
+          isLocked: false,
+        })
       },
 
       updateProfile: (userId, patch) =>

@@ -23,7 +23,7 @@ const ROLE_LABELS: Record<string, string> = {
   STAFF: 'Staff',
 }
 
-type PinStep = 'enter' | 'setup-enter' | 'setup-confirm' | 'setup-unavailable'
+type PinStep = 'enter'
 
 export function LockScreen() {
   const { t } = useTranslation()
@@ -32,23 +32,21 @@ export function LockScreen() {
   const profilesLoading = useLockStore((s) => s.profilesLoading)
   const profilesError = useLockStore((s) => s.profilesError)
   const pinLogin = useLockStore((s) => s.pinLogin)
-  const setupPinAction = useLockStore((s) => s.setupPin)
+  const openProfile = useLockStore((s) => s.openProfile)
   const fetchProfiles = useLockStore((s) => s.fetchProfiles)
   const { user, logout, refreshToken } = useAuthStore()
 
   const [selectedProfile, setSelectedProfile] = useState<ProfileUser | null>(null)
   const [step, setStep] = useState<PinStep>('enter')
   const [pin, setPin] = useState(['', '', '', ''])
-  const [setupPinValue, setSetupPinValue] = useState('')
   const [error, setError] = useState('')
-  const [info, setInfo] = useState('')
   const [loading, setLoading] = useState(false)
   const [shake, setShake] = useState(false)
   const inputRefs = useRef<(HTMLInputElement | null)[]>([])
 
   // Always refetch on mount: any list prefetched earlier may have been
-  // computed under a profile token, while the base session is what will call
-  // setup-pin now that lock() has cleared that token.
+  // computed under a profile token, and hasPinSet decides whether a tap opens
+  // the profile directly or shows the keypad.
   useEffect(() => {
     fetchProfiles()
   }, [fetchProfiles])
@@ -70,7 +68,6 @@ export function LockScreen() {
     newPin[index] = value.slice(-1)
     setPin(newPin)
     setError('')
-    setInfo('')
 
     if (value && index < 3) {
       inputRefs.current[index + 1]?.focus()
@@ -94,70 +91,24 @@ export function LockScreen() {
   const handlePinComplete = async (fullPin: string) => {
     if (!selectedProfile || loading) return
 
-    if (step === 'enter') {
-      // Existing PIN — login
-      setLoading(true)
-      try {
-        await pinLogin(selectedProfile.id, fullPin)
-      } catch {
-        setError(t('lock.wrongPin'))
-        setShake(true)
-        setTimeout(() => setShake(false), 500)
-        resetPinInput()
-      } finally {
-        setLoading(false)
-      }
-    } else if (step === 'setup-enter') {
-      // New PIN setup — save and move to confirm
-      setSetupPinValue(fullPin)
-      setStep('setup-confirm')
-      setPin(['', '', '', ''])
-    } else if (step === 'setup-confirm') {
-      // Confirm PIN
-      if (fullPin !== setupPinValue) {
-        setError(t('pin.mismatch'))
-        setShake(true)
-        setTimeout(() => setShake(false), 500)
-        resetPinInput()
-        return
-      }
-      // Save PIN via setup-pin endpoint. Self-service setup returns a
-      // profileToken and unlocks immediately; an admin provisioning someone
-      // else's PIN gets no token, so the device stays locked and the user
-      // must log in with the PIN they just chose through the normal flow.
-      setLoading(true)
-      try {
-        const unlockedSelf = await setupPinAction(selectedProfile.id, fullPin)
-        if (!unlockedSelf) {
-          setSetupPinValue('')
-          setStep('enter')
-          setInfo(t('pin.provisionedEnterToContinue'))
-          resetPinInput()
-        }
-      } catch (e: unknown) {
-        const err = e as { response?: { status?: number; data?: { error?: { code?: string } } } }
-        setSetupPinValue('')
-        if (err.response?.status === 403 && err.response?.data?.error?.code === 'FORBIDDEN') {
-          setStep('setup-unavailable')
-          setPin(['', '', '', ''])
-        } else {
-          setError(t('pin.saveError'))
-          setStep('setup-enter')
-          resetPinInput()
-        }
-      } finally {
-        setLoading(false)
-      }
+    setLoading(true)
+    try {
+      await pinLogin(selectedProfile.id, fullPin)
+    } catch {
+      setError(t('lock.wrongPin'))
+      setShake(true)
+      setTimeout(() => setShake(false), 500)
+      resetPinInput()
+    } finally {
+      setLoading(false)
     }
   }
 
   const handleBack = () => {
     setSelectedProfile(null)
     setPin(['', '', '', ''])
-    setSetupPinValue('')
     setStep('enter')
     setError('')
-    setInfo('')
   }
 
   const handleLogout = async () => {
@@ -173,35 +124,31 @@ export function LockScreen() {
     }
   }
 
-  const handleSelectProfile = (profile: ProfileUser) => {
-    setSelectedProfile(profile)
+  const handleSelectProfile = async (profile: ProfileUser) => {
+    if (loading) return
     setError('')
-    setInfo('')
     setPin(['', '', '', ''])
-    setSetupPinValue('')
-    // The server decides who may provision a PIN and reports it as
-    // canSetupPin; the client holds no role table of its own.
-    if (profile.hasPinSet) {
-      setStep('enter')
-    } else if (profile.canSetupPin !== false) {
-      setStep('setup-enter')
-    } else {
-      setStep('setup-unavailable')
-    }
-  }
+    setStep('enter')
 
-  const getStepLabel = () => {
-    switch (step) {
-      case 'enter':
-        return t('lock.enterPin')
-      case 'setup-enter':
-        return t('pin.enterNew')
-      case 'setup-confirm':
-        return t('pin.confirmPin')
-      case 'setup-unavailable':
-        return ''
-      default:
-        return ''
+    if (profile.hasPinSet) {
+      setSelectedProfile(profile)
+      return
+    }
+
+    setLoading(true)
+    try {
+      await openProfile(profile.id)
+    } catch (e: unknown) {
+      const err = e as { response?: { status?: number; data?: { error?: { code?: string } } } }
+      if (err.response?.status === 409 && err.response?.data?.error?.code === 'PIN_REQUIRED') {
+        // The cached list was stale: the profile got a PIN meanwhile.
+        fetchProfiles()
+        setSelectedProfile({ ...profile, hasPinSet: true })
+      } else {
+        setError(t('lock.openProfileError'))
+      }
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -257,64 +204,34 @@ export function LockScreen() {
               {ROLE_LABELS[selectedProfile.role] || selectedProfile.role}
             </span>
 
-            {/* Setup notice */}
-            {(step === 'setup-enter' || step === 'setup-confirm') && (
-              <p className="text-xs text-amber-600 mt-3">{t('pin.setupDescription')}</p>
-            )}
+            <p className="text-sm text-gray-500 mt-4 mb-4">{t('lock.enterPin')}</p>
 
-            {step === 'setup-unavailable' ? (
-              <p className="text-sm text-amber-600 mt-4">{t('pin.provisionNotAllowed')}</p>
-            ) : (
-              <>
-                <p className="text-sm text-gray-500 mt-4 mb-4">{getStepLabel()}</p>
-
-                {/* PIN Inputs */}
-                <div
-                  className={`flex justify-center gap-3 mb-4 ${shake ? 'animate-shake' : ''}`}
-                >
-                  {pin.map((digit, i) => (
-                    <input
-                      key={`${step}-${i}`}
-                      ref={(el) => { inputRefs.current[i] = el }}
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={1}
-                      value={digit}
-                      onChange={(e) => handlePinChange(i, e.target.value)}
-                      onKeyDown={(e) => handleKeyDown(i, e)}
-                      disabled={loading}
-                      className="w-14 h-14 text-center text-2xl font-bold border-2 border-gray-200 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all disabled:opacity-50"
-                    />
-                  ))}
-                </div>
-              </>
-            )}
+            {/* PIN Inputs */}
+            <div className={`flex justify-center gap-3 mb-4 ${shake ? 'animate-shake' : ''}`}>
+              {pin.map((digit, i) => (
+                <input
+                  key={i}
+                  ref={(el) => { inputRefs.current[i] = el }}
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={1}
+                  value={digit}
+                  onChange={(e) => handlePinChange(i, e.target.value)}
+                  onKeyDown={(e) => handleKeyDown(i, e)}
+                  disabled={loading}
+                  className="w-14 h-14 text-center text-2xl font-bold border-2 border-gray-200 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all disabled:opacity-50"
+                />
+              ))}
+            </div>
 
             {error && (
               <p className="text-sm text-red-600 mb-2">{error}</p>
-            )}
-
-            {!error && info && (
-              <p className="text-sm text-blue-600 mb-2">{info}</p>
             )}
 
             {loading && (
               <p className="text-sm text-gray-500">{t('common.loading')}</p>
             )}
 
-            {step === 'setup-confirm' && !loading && (
-              <button
-                onClick={() => {
-                  setStep('setup-enter')
-                  setSetupPinValue('')
-                  setPin(['', '', '', ''])
-                  setError('')
-                }}
-                className="text-sm text-gray-500 hover:text-gray-700 mt-2"
-              >
-                {t('pin.startOver')}
-              </button>
-            )}
           </div>
         </div>
       ) : (
@@ -338,17 +255,25 @@ export function LockScreen() {
             <p className="text-center text-sm text-gray-500">{t('common.loading')}</p>
           )}
 
+          {error && (
+            <p className="mb-4 text-center text-sm text-red-600">{error}</p>
+          )}
+
+          {loading && (
+            <p className="mb-4 text-center text-sm text-gray-500">{t('common.loading')}</p>
+          )}
+
           <div className="flex flex-wrap justify-center gap-4">
             {profiles.map((profile) => (
               <button
                 key={profile.id}
                 onClick={() => handleSelectProfile(profile)}
-                // A retained row may carry canSetupPin computed under a
-                // different session, so it must not be actionable until a
-                // refetch succeeds.
-                disabled={profilesError}
+                // A retained row may carry a stale hasPinSet, which decides
+                // between direct entry and the keypad, so it must not be
+                // actionable until a refetch succeeds.
+                disabled={profilesError || loading}
                 className={`bg-white rounded-2xl shadow-md p-6 text-center w-36 ${
-                  profilesError
+                  profilesError || loading
                     ? 'opacity-50 cursor-not-allowed'
                     : 'group hover:shadow-lg transition-shadow'
                 }`}

@@ -1281,6 +1281,7 @@
     "wrongPin": "PIN incorrecto. Intenta de nuevo.",
     "pinNotConfigured": "PIN no configurado. Contacta a un administrador.",
     "noPinShort": "Sin PIN",
+    "openProfileError": "No se pudo abrir el perfil. Intenta de nuevo.",
     "fullLogout": "Cerrar sesión completa",
     "profilesError": "No se pudieron actualizar los perfiles. La lista que ves puede estar desactualizada y no se puede seleccionar. Reintenta para continuar.",
     "retry": "Reintentar"
@@ -1292,9 +1293,7 @@
     "confirmPin": "Confirma tu PIN",
     "mismatch": "Los PINs no coinciden. Intenta de nuevo.",
     "saveError": "Error al guardar el PIN. Intenta de nuevo.",
-    "startOver": "Empezar de nuevo",
-    "provisionedEnterToContinue": "PIN configurado. Ingrésalo para continuar.",
-    "provisionNotAllowed": "Este perfil todavía no tiene PIN. Pedile a un administrador que lo configure."
+    "startOver": "Empezar de nuevo"
   },
   "users": {
     "title": "Usuarios",

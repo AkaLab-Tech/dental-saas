@@ -8,7 +8,7 @@ vi.mock('@/lib/api', () => ({
   authApi: {
     getProfiles: vi.fn(),
     pinLogin: vi.fn(),
-    setupPin: vi.fn(),
+    openProfile: vi.fn(),
   },
 }))
 
@@ -43,80 +43,35 @@ describe('lock.store', () => {
     vi.clearAllMocks()
   })
 
-  describe('setupPin', () => {
-    it('does not unlock the session when the response has no profileToken (ADMIN provisioning someone else)', async () => {
-      useLockStore.setState({
-        profiles: [staffProfile],
-        profileToken: 'existing-token',
-        activeUser: ownerProfile,
-        isLocked: true,
-      })
-      vi.mocked(authApi.setupPin).mockResolvedValue({
-        user: { ...staffProfile, hasPinSet: true },
-      })
-
-      const result = await useLockStore.getState().setupPin(staffProfile.id, '1234')
-
-      expect(result).toBe(false)
-      const state = useLockStore.getState()
-      // The caller's own session must be completely unaffected by
-      // provisioning someone else's PIN.
-      expect(state.isLocked).toBe(true)
-      expect(state.profileToken).toBe('existing-token')
-      expect(state.activeUser).toEqual(ownerProfile)
-      // But the provisioned profile's hasPinSet flag must flip so the UI
-      // stops offering "set up PIN" for that user.
-      expect(state.profiles.find((p) => p.id === staffProfile.id)?.hasPinSet).toBe(true)
-    })
-
-    it('unlocks and adopts the fresh profileToken when the response includes one (self-service)', async () => {
-      useLockStore.setState({
-        profiles: [staffProfile],
-        profileToken: null,
-        activeUser: null,
-        isLocked: true,
-      })
-      const provisionedUser = { ...staffProfile, hasPinSet: true }
-      vi.mocked(authApi.setupPin).mockResolvedValue({
+  describe('openProfile', () => {
+    it('adopts the profileToken and user, unlocks, and leaves hasPinSet untouched', async () => {
+      useLockStore.setState({ profiles: [staffProfile], isLocked: true })
+      vi.mocked(authApi.openProfile).mockResolvedValue({
         profileToken: 'fresh-token',
-        user: provisionedUser,
+        user: staffProfile,
       })
 
-      const result = await useLockStore.getState().setupPin(staffProfile.id, '1234')
+      await useLockStore.getState().openProfile(staffProfile.id)
 
-      expect(result).toBe(true)
+      expect(vi.mocked(authApi.openProfile)).toHaveBeenCalledWith({ userId: staffProfile.id })
       const state = useLockStore.getState()
       expect(state.profileToken).toBe('fresh-token')
-      expect(state.activeUser).toEqual(provisionedUser)
+      expect(state.activeUser).toEqual(staffProfile)
       expect(state.isLocked).toBe(false)
-      expect(state.profiles.find((p) => p.id === staffProfile.id)?.hasPinSet).toBe(true)
+      expect(state.profiles.find((p) => p.id === staffProfile.id)?.hasPinSet).toBe(false)
     })
 
-    it('leaves the store completely untouched when setupPin rejects (regression guard: hasPinSet must only flip on the success path)', async () => {
-      useLockStore.setState({
-        profiles: [staffProfile],
-        profileToken: 'existing-token',
-        activeUser: ownerProfile,
-        isLocked: true,
-      })
-      const forbidden = Object.assign(new Error('Forbidden'), {
-        response: { status: 403, data: { error: { code: 'FORBIDDEN' } } },
-      })
-      vi.mocked(authApi.setupPin).mockRejectedValue(forbidden)
+    it('propagates an API error and leaves the store locked', async () => {
+      useLockStore.setState({ profiles: [staffProfile], isLocked: true })
+      vi.mocked(authApi.openProfile).mockRejectedValue(new Error('Conflict'))
 
-      await expect(
-        useLockStore.getState().setupPin(staffProfile.id, '1234')
-      ).rejects.toThrow('Forbidden')
+      await expect(useLockStore.getState().openProfile(staffProfile.id)).rejects.toThrow('Conflict')
 
       const state = useLockStore.getState()
       expect(state.isLocked).toBe(true)
-      expect(state.profileToken).toBe('existing-token')
-      expect(state.activeUser).toEqual(ownerProfile)
-      // A profiles[] entry claiming a PIN that was never set would make the
-      // next pin-login fail against a PIN nobody chose — this must never
-      // happen on a failed request.
+      expect(state.profileToken).toBeNull()
+      expect(state.activeUser).toBeNull()
       expect(state.profiles).toEqual([staffProfile])
-      expect(state.profiles.find((p) => p.id === staffProfile.id)?.hasPinSet).toBe(false)
     })
   })
 

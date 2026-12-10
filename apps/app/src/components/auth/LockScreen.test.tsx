@@ -1,18 +1,6 @@
 /**
- * Task #431 — the kiosk used to offer PIN provisioning to sessions that
- * cannot perform it, then, on the inevitable 403, told the operator to try
- * again. Two defences are asserted here:
- *
- *  1. pre-routing — a profile the server marked `canSetupPin: false` never
- *     reaches a PIN keypad at all;
- *  2. the 403 landing — if the attempt happens anyway (stale list, race, an
- *     API that predates the flag), the refusal is terminal and explained,
- *     not a retry prompt.
- *
- * The lock store is the REAL one throughout, with only `@/lib/api` mocked:
- * `lock.store.setupPin` awaits the HTTP call before any `set()`, so "the
- * store is untouched by a rejected setup" is a property to observe, not a
- * diff to write. Mocking the store would have hidden it.
+ * LockScreen: profile list refetch behaviour. The lock store is the REAL one;
+ * only `@/lib/api` is mocked.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
@@ -20,7 +8,7 @@ import { MemoryRouter } from 'react-router'
 import { AxiosError, AxiosHeaders } from 'axios'
 
 // Return the key so assertions are locale-independent; the actual copy is
-// pinned by src/i18n/task-431-pin-provision-not-allowed-keys.test.ts.
+// pinned by src/i18n/task-743-lock-screen-keys.test.ts.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
@@ -29,7 +17,7 @@ vi.mock('@/lib/api', () => ({
   authApi: {
     getProfiles: vi.fn(),
     pinLogin: vi.fn(),
-    setupPin: vi.fn(),
+    openProfile: vi.fn(),
     logout: vi.fn(),
   },
 }))
@@ -46,24 +34,11 @@ const blockedProfile: ProfileUser = {
   role: 'OWNER',
   avatar: null,
   hasPinSet: false,
-  canSetupPin: false,
 }
 
 const allowedProfile: ProfileUser = {
   id: 'u-allowed',
   firstName: 'Allowed',
-  lastName: 'Person',
-  role: 'STAFF',
-  avatar: null,
-  hasPinSet: false,
-  canSetupPin: true,
-}
-
-// An API that predates #431: the field is simply absent. The client must
-// degrade to the previous behaviour (attempt, then handle the 403).
-const staleApiProfile: ProfileUser = {
-  id: 'u-stale',
-  firstName: 'Stale',
   lastName: 'Person',
   role: 'STAFF',
   avatar: null,
@@ -77,7 +52,10 @@ const enrolledProfile: ProfileUser = {
   role: 'DOCTOR',
   avatar: null,
   hasPinSet: true,
-  canSetupPin: false,
+}
+
+function pinInputs(): HTMLInputElement[] {
+  return Array.from(document.querySelectorAll<HTMLInputElement>('input[type="password"]'))
 }
 
 function axiosErrorWithStatus(status: number, code?: string) {
@@ -87,26 +65,13 @@ function axiosErrorWithStatus(status: number, code?: string) {
     undefined,
     undefined,
     {
-      data: code ? { success: false, error: { message: 'Insufficient permissions', code } } : {},
+      data: code ? { success: false, error: { message: 'Error', code } } : {},
       status,
       statusText: 'Error',
       headers: {},
       config: { headers: new AxiosHeaders() },
     } as never
   )
-}
-
-function pinInputs(): HTMLInputElement[] {
-  return Array.from(document.querySelectorAll<HTMLInputElement>('input[type="password"]'))
-}
-
-/** Types four digits; the component auto-submits on the fourth. */
-function typePin(digits: string) {
-  const inputs = pinInputs()
-  expect(inputs, 'expected a 4-box PIN keypad').toHaveLength(4)
-  for (let i = 0; i < 4; i++) {
-    fireEvent.change(inputs[i], { target: { value: digits[i] } })
-  }
 }
 
 async function renderLockScreen(profiles: ProfileUser[]) {
@@ -120,6 +85,15 @@ async function renderLockScreen(profiles: ProfileUser[]) {
     await screen.findByText(`${profiles[0].firstName} ${profiles[0].lastName}`)
   }
   return view
+}
+
+function expectNoSetupSteps() {
+  expect(screen.queryByText('pin.provisionedEnterToContinue')).not.toBeInTheDocument()
+  expect(screen.queryByText('pin.provisionNotAllowed')).not.toBeInTheDocument()
+  expect(screen.queryByText('pin.setupDescription')).not.toBeInTheDocument()
+  expect(screen.queryByText('pin.enterNew')).not.toBeInTheDocument()
+  expect(screen.queryByText('pin.confirmPin')).not.toBeInTheDocument()
+  expect(screen.queryByText('pin.startOver')).not.toBeInTheDocument()
 }
 
 function selectProfile(profile: ProfileUser) {
@@ -137,139 +111,85 @@ describe('LockScreen (task #431)', () => {
   })
 
   describe('profile selection routing', () => {
-    it('sends a profile the server marked canSetupPin:false to the unavailable step, with no keypad', async () => {
-      await renderLockScreen([blockedProfile])
-
-      selectProfile(blockedProfile)
-
-      expect(screen.getByText('pin.provisionNotAllowed')).toBeInTheDocument()
-      expect(pinInputs()).toHaveLength(0)
-      expect(screen.queryByText('pin.enterNew')).not.toBeInTheDocument()
-      expect(screen.queryByText('pin.setupDescription')).not.toBeInTheDocument()
-      expect(screen.queryByText('pin.startOver')).not.toBeInTheDocument()
-      // The way back is the only affordance offered.
-      expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
-    })
-
-    it('sends a profile with canSetupPin:true to the PIN setup keypad', async () => {
+    it('opens a hasPinSet:false profile directly: one openProfile call, no keypad, store unlocked on that profile', async () => {
+      vi.mocked(authApi.openProfile).mockResolvedValue({
+        profileToken: 'fresh-token',
+        user: allowedProfile,
+      })
       await renderLockScreen([allowedProfile])
+      useLockStore.setState({ isLocked: true })
 
       selectProfile(allowedProfile)
 
-      expect(screen.getByText('pin.enterNew')).toBeInTheDocument()
-      expect(screen.getByText('pin.setupDescription')).toBeInTheDocument()
-      expect(pinInputs()).toHaveLength(4)
-      expect(screen.queryByText('pin.provisionNotAllowed')).not.toBeInTheDocument()
+      await waitFor(() => expect(useLockStore.getState().isLocked).toBe(false))
+      expect(vi.mocked(authApi.openProfile)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(authApi.openProfile)).toHaveBeenCalledWith({ userId: allowedProfile.id })
+      expect(pinInputs()).toHaveLength(0)
+      expectNoSetupSteps()
+      const state = useLockStore.getState()
+      expect(state.activeUser).toEqual(allowedProfile)
+      expect(state.profileToken).toBe('fresh-token')
     })
 
-    it('treats a missing canSetupPin (API predating #431) as permitted rather than blocked', async () => {
-      await renderLockScreen([staleApiProfile])
-
-      selectProfile(staleApiProfile)
-
-      expect(screen.getByText('pin.enterNew')).toBeInTheDocument()
-      expect(pinInputs()).toHaveLength(4)
-      expect(screen.queryByText('pin.provisionNotAllowed')).not.toBeInTheDocument()
-    })
-
-    it('still asks for the existing PIN when the profile has one, even with canSetupPin:false', async () => {
+    it('shows the keypad for a hasPinSet:true profile and never calls openProfile', async () => {
       await renderLockScreen([enrolledProfile])
 
       selectProfile(enrolledProfile)
 
       expect(screen.getByText('lock.enterPin')).toBeInTheDocument()
       expect(pinInputs()).toHaveLength(4)
-      expect(screen.queryByText('pin.provisionNotAllowed')).not.toBeInTheDocument()
+      expect(vi.mocked(authApi.openProfile)).not.toHaveBeenCalled()
+      expectNoSetupSteps()
     })
 
-    it('still walks an allowed caller provisioning someone else through to the enter-PIN prompt', async () => {
-      // No profileToken in the response: the backend withholds it when an
-      // ADMIN provisions another user, so the device stays locked.
-      vi.mocked(authApi.setupPin).mockResolvedValue({
-        user: { ...allowedProfile, hasPinSet: true },
-      })
+    it('still labels a profile without a PIN on its card', async () => {
       await renderLockScreen([allowedProfile])
 
-      selectProfile(allowedProfile)
-      typePin('1234')
-      await waitFor(() => expect(screen.getByText('pin.confirmPin')).toBeInTheDocument())
-      typePin('1234')
-
-      await waitFor(() =>
-        expect(screen.getByText('pin.provisionedEnterToContinue')).toBeInTheDocument()
-      )
-      expect(vi.mocked(authApi.setupPin)).toHaveBeenCalledWith({
-        userId: allowedProfile.id,
-        pin: '1234',
-      })
-      expect(screen.getByText('lock.enterPin')).toBeInTheDocument()
-      expect(screen.queryByText('pin.provisionNotAllowed')).not.toBeInTheDocument()
+      expect(screen.getByText('lock.noPinShort')).toBeInTheDocument()
     })
   })
 
-  describe('403 FORBIDDEN from setup-pin', () => {
-    it('lands on the explained dead end instead of the retry prompt, and leaves the lock store untouched', async () => {
-      vi.mocked(authApi.setupPin).mockRejectedValue(axiosErrorWithStatus(403, 'FORBIDDEN'))
-      // The stale-list case: the row says provisioning is possible, the
-      // server disagrees.
-      await renderLockScreen([staleApiProfile])
+  describe('open-profile failures', () => {
+    it('on 409 PIN_REQUIRED refetches the profiles and opens the keypad for that profile', async () => {
+      vi.mocked(authApi.openProfile).mockRejectedValue(axiosErrorWithStatus(409, 'PIN_REQUIRED'))
+      await renderLockScreen([allowedProfile])
       useLockStore.setState({ isLocked: true })
-      const before = useLockStore.getState()
-      const profilesBefore = before.profiles
+      expect(vi.mocked(authApi.getProfiles)).toHaveBeenCalledTimes(1)
 
-      selectProfile(staleApiProfile)
-      typePin('5678')
-      await waitFor(() => expect(screen.getByText('pin.confirmPin')).toBeInTheDocument())
-      typePin('5678')
+      selectProfile(allowedProfile)
 
-      await waitFor(() => expect(screen.getByText('pin.provisionNotAllowed')).toBeInTheDocument())
-      expect(vi.mocked(authApi.setupPin)).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(pinInputs()).toHaveLength(4))
+      expect(screen.getByText('lock.enterPin')).toBeInTheDocument()
+      expect(screen.getByText('Allowed Person')).toBeInTheDocument()
+      expect(vi.mocked(authApi.getProfiles)).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText('lock.openProfileError')).not.toBeInTheDocument()
+      expect(useLockStore.getState().isLocked).toBe(true)
+      expectNoSetupSteps()
+    })
 
-      // No retry path is offered, in any shape.
-      expect(screen.queryByText('pin.saveError')).not.toBeInTheDocument()
-      expect(screen.queryByText('pin.startOver')).not.toBeInTheDocument()
-      expect(screen.queryByText('pin.enterNew')).not.toBeInTheDocument()
-      expect(screen.queryByText('pin.confirmPin')).not.toBeInTheDocument()
+    it('shows the inline lock.openProfileError for any other failure and stays locked', async () => {
+      vi.mocked(authApi.openProfile).mockRejectedValue(axiosErrorWithStatus(500))
+      await renderLockScreen([allowedProfile])
+      useLockStore.setState({ isLocked: true })
+
+      selectProfile(allowedProfile)
+
+      await screen.findByText('lock.openProfileError')
       expect(pinInputs()).toHaveLength(0)
-
-      // The rejected call must not have moved the session an inch.
-      const after = useLockStore.getState()
-      expect(after.profiles).toEqual(profilesBefore)
-      expect(after.profiles.find((p) => p.id === staleApiProfile.id)?.hasPinSet).toBe(false)
-      expect(after.profileToken).toBeNull()
-      expect(after.activeUser).toBeNull()
-      expect(after.isLocked).toBe(true)
+      expect(useLockStore.getState().isLocked).toBe(true)
+      expect(useLockStore.getState().activeUser).toBeNull()
+      expectNoSetupSteps()
     })
 
-    it('keeps the old retry path for a non-403 failure, so the new branch is discriminating', async () => {
-      vi.mocked(authApi.setupPin).mockRejectedValue(axiosErrorWithStatus(500))
+    it('treats a 409 with a different code as a generic failure', async () => {
+      vi.mocked(authApi.openProfile).mockRejectedValue(axiosErrorWithStatus(409, 'OTHER'))
       await renderLockScreen([allowedProfile])
 
       selectProfile(allowedProfile)
-      typePin('4321')
-      await waitFor(() => expect(screen.getByText('pin.confirmPin')).toBeInTheDocument())
-      typePin('4321')
 
-      await waitFor(() => expect(screen.getByText('pin.saveError')).toBeInTheDocument())
-      expect(screen.queryByText('pin.provisionNotAllowed')).not.toBeInTheDocument()
-      // Back on the setup keypad, ready for another attempt.
-      expect(screen.getByText('pin.enterNew')).toBeInTheDocument()
-      expect(pinInputs()).toHaveLength(4)
-    })
-
-    it('treats a 403 that is not FORBIDDEN (expired profile token) as a retryable error', async () => {
-      vi.mocked(authApi.setupPin).mockRejectedValue(
-        axiosErrorWithStatus(403, 'PROFILE_TOKEN_EXPIRED')
-      )
-      await renderLockScreen([allowedProfile])
-
-      selectProfile(allowedProfile)
-      typePin('1111')
-      await waitFor(() => expect(screen.getByText('pin.confirmPin')).toBeInTheDocument())
-      typePin('1111')
-
-      await waitFor(() => expect(screen.getByText('pin.saveError')).toBeInTheDocument())
-      expect(screen.queryByText('pin.provisionNotAllowed')).not.toBeInTheDocument()
+      await screen.findByText('lock.openProfileError')
+      expect(pinInputs()).toHaveLength(0)
+      expect(vi.mocked(authApi.getProfiles)).toHaveBeenCalledTimes(1)
     })
   })
 
