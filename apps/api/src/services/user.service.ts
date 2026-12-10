@@ -475,6 +475,71 @@ export async function setUserPin(tenantId: string, userId: string, pin: string):
   logger.info({ userId, tenantId }, 'User PIN set')
 }
 
+export type OwnPinProof = { currentPin?: string; currentPassword?: string }
+
+export type OwnPinResult =
+  | { ok: true }
+  | { ok: false; reason: 'NOT_FOUND' | 'PROOF_REQUIRED' | 'INVALID_CREDENTIALS' }
+
+// A first PIN needs no proof; changing or removing one needs the current PIN or
+// the account password (a profile-only user has no usable password, so its PIN
+// is the only proof).
+async function checkOwnPinProof(
+  tenantId: string,
+  userId: string,
+  proof: OwnPinProof
+): Promise<OwnPinResult> {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: { id: true, email: true, pinHash: true, passwordHash: true },
+  })
+  if (!user) return { ok: false, reason: 'NOT_FOUND' }
+  if (!user.pinHash) return { ok: true }
+
+  const { currentPin, currentPassword } = proof
+  if (currentPin === undefined && currentPassword === undefined) {
+    return { ok: false, reason: 'PROOF_REQUIRED' }
+  }
+  if (currentPin !== undefined && (await verifyPassword(currentPin, user.pinHash))) {
+    return { ok: true }
+  }
+  if (
+    currentPassword !== undefined &&
+    !PROFILE_ONLY_EMAIL.test(user.email) &&
+    (await verifyPassword(currentPassword, user.passwordHash))
+  ) {
+    return { ok: true }
+  }
+  return { ok: false, reason: 'INVALID_CREDENTIALS' }
+}
+
+/** Set or change the actor's own PIN. */
+export async function setOwnPin(
+  tenantId: string,
+  userId: string,
+  pin: string,
+  proof: OwnPinProof
+): Promise<OwnPinResult> {
+  const check = await checkOwnPinProof(tenantId, userId, proof)
+  if (!check.ok) return check
+  await prisma.user.update({ where: { id: userId }, data: { pinHash: await hashPassword(pin) } })
+  logger.info({ userId, tenantId }, 'Own PIN set')
+  return { ok: true }
+}
+
+/** Remove the actor's own PIN. */
+export async function clearOwnPin(
+  tenantId: string,
+  userId: string,
+  proof: OwnPinProof
+): Promise<OwnPinResult> {
+  const check = await checkOwnPinProof(tenantId, userId, proof)
+  if (!check.ok) return check
+  await prisma.user.update({ where: { id: userId }, data: { pinHash: null } })
+  logger.info({ userId, tenantId }, 'Own PIN removed')
+  return { ok: true }
+}
+
 // The placeholder address createProfile gives a profile-only user.
 const PROFILE_ONLY_EMAIL = /^profile-[0-9a-f]{16}@noreply\.internal$/
 

@@ -1,4 +1,4 @@
-import { Router, type IRouter, type Request } from 'express'
+import { Router, type IRouter, type Request, type RequestHandler } from 'express'
 import { z } from 'zod'
 import { prisma } from '@dental/database'
 import { issueResetTokenIfAllowed } from '../services/password-reset.service.js'
@@ -149,7 +149,16 @@ const loginAccountRateLimit = loginAccountLimiter.limiter
 // Two chained limiters, same shape as #418 and for the same reason: a single
 // composite (caller, target) key would hand an attacker a fresh bucket per
 // target, which is no limit at all.
+// PUT/DELETE /me/pin guess against the same secret, so they reuse these two
+// limiters; they have no body userId, so the target is attached by the route.
+const pinLimiterTargetOverride = new WeakMap<Request, string>()
+export function setPinLimiterTarget(req: Request, userId: string): void {
+  pinLimiterTargetOverride.set(req, userId)
+}
+
 function pinLoginTargetUserId(req: Request): string | undefined {
+  const override = pinLimiterTargetOverride.get(req)
+  if (override) return override
   const body = req.body as unknown
   if (!body || typeof body !== 'object') return undefined
   const { userId } = body as Record<string, unknown>
@@ -198,8 +207,8 @@ const pinLoginSessionLimiter = createRateLimiter({
 export const pinLoginTargetRateLimitStore = pinLoginTargetLimiter.store as ResettableStore
 export const pinLoginSessionRateLimitStore = pinLoginSessionLimiter.store as ResettableStore
 
-const pinLoginTargetRateLimit = pinLoginTargetLimiter.limiter
-const pinLoginSessionRateLimit = pinLoginSessionLimiter.limiter
+export const pinLoginTargetRateLimit: RequestHandler = pinLoginTargetLimiter.limiter
+export const pinLoginSessionRateLimit: RequestHandler = pinLoginSessionLimiter.limiter
 
 // Password schema with strong requirements
 const passwordSchema = z

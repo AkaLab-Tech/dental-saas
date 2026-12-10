@@ -1,4 +1,4 @@
-import { Router, type IRouter, type Request } from 'express'
+import { Router, type IRouter, type Request, type Response } from 'express'
 import { z } from 'zod'
 import {
   LOGIN_RATE_LIMIT_WINDOW_MS,
@@ -6,7 +6,15 @@ import {
   createRateLimiter,
   type ResettableStore,
 } from '../middleware/rate-limit.js'
-import { getOwnProfile, updateUser, changeOwnPassword } from '../services/user.service.js'
+import {
+  getOwnProfile,
+  updateUser,
+  changeOwnPassword,
+  setOwnPin,
+  clearOwnPin,
+  type OwnPinResult,
+} from '../services/user.service.js'
+import { pinLoginTargetRateLimit, pinLoginSessionRateLimit, setPinLimiterTarget } from './auth.js'
 
 const meRouter: IRouter = Router()
 
@@ -55,6 +63,33 @@ const changePasswordLimiter = createRateLimiter({
 })
 
 export const changePasswordRateLimitStore = changePasswordLimiter.store as ResettableStore
+
+const pinSchema = z.string().regex(/^\d{4}$/, 'PIN must be exactly 4 digits')
+
+const setPinSchema = z
+  .object({
+    pin: pinSchema,
+    currentPin: pinSchema.optional(),
+    currentPassword: z.string().min(1).optional(),
+  })
+  .strict()
+
+const clearPinSchema = z
+  .object({
+    currentPin: pinSchema.optional(),
+    currentPassword: z.string().min(1).optional(),
+  })
+  .strict()
+
+// Failed PIN proofs spend the same buckets as /auth/pin-login for this target.
+const pinProofRateLimit = [
+  (req: Request, _res: unknown, next: () => void) => {
+    setPinLimiterTarget(req, actorId(req))
+    next()
+  },
+  pinLoginTargetRateLimit,
+  pinLoginSessionRateLimit,
+]
 
 const invalidPayload = (details: unknown) => ({
   success: false,
@@ -127,6 +162,54 @@ meRouter.put('/password', changePasswordLimiter.limiter, async (req, res, next) 
         error: { message: 'Current password is incorrect', code: 'INVALID_CREDENTIALS' },
       })
     }
+
+    res.json({ success: true })
+  } catch (e) {
+    next(e)
+  }
+})
+
+function sendPinFailure(res: Response, result: Extract<OwnPinResult, { ok: false }>) {
+  if (result.reason === 'NOT_FOUND') return res.status(404).json(notFound)
+  if (result.reason === 'PROOF_REQUIRED') {
+    return res.status(403).json({
+      success: false,
+      error: {
+        message: 'Current PIN or password is required to change or remove the PIN',
+        code: 'PIN_PROOF_REQUIRED',
+      },
+    })
+  }
+  return res.status(401).json({
+    success: false,
+    error: { message: 'Current PIN or password is incorrect', code: 'INVALID_CREDENTIALS' },
+  })
+}
+
+/** PUT /api/me/pin — set or change own PIN */
+meRouter.put('/pin', ...pinProofRateLimit, async (req, res, next) => {
+  try {
+    const parse = setPinSchema.safeParse(req.body)
+    if (!parse.success) return res.status(400).json(invalidPayload(parse.error.errors))
+
+    const { pin, ...proof } = parse.data
+    const result = await setOwnPin(req.user!.tenantId!, actorId(req), pin, proof)
+    if (!result.ok) return sendPinFailure(res, result)
+
+    res.json({ success: true })
+  } catch (e) {
+    next(e)
+  }
+})
+
+/** DELETE /api/me/pin — remove own PIN */
+meRouter.delete('/pin', ...pinProofRateLimit, async (req, res, next) => {
+  try {
+    const parse = clearPinSchema.safeParse(req.body ?? {})
+    if (!parse.success) return res.status(400).json(invalidPayload(parse.error.errors))
+
+    const result = await clearOwnPin(req.user!.tenantId!, actorId(req), parse.data)
+    if (!result.ok) return sendPinFailure(res, result)
 
     res.json({ success: true })
   } catch (e) {
