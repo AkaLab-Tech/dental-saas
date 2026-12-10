@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { prisma, UserRole } from '@dental/database'
-import { hashPassword } from './auth.service.js'
+import { hashPassword, verifyPassword, hashToken } from './auth.service.js'
 import { logger } from '../utils/logger.js'
 import { ROLE_HIERARCHY } from '../middleware/auth.js'
 
@@ -473,4 +473,79 @@ export async function setUserPin(tenantId: string, userId: string, pin: string):
   })
 
   logger.info({ userId, tenantId }, 'User PIN set')
+}
+
+// The placeholder address createProfile gives a profile-only user.
+const PROFILE_ONLY_EMAIL = /^profile-[0-9a-f]{16}@noreply\.internal$/
+
+export type OwnProfile = {
+  id: string
+  firstName: string
+  lastName: string
+  role: UserRole
+  email: string
+  hasPinSet: boolean
+  canChangePassword: boolean
+}
+
+/** The person's own record: `userId` is the effective actor, never a client-supplied id. */
+export async function getOwnProfile(tenantId: string, userId: string): Promise<OwnProfile | null> {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: { id: true, firstName: true, lastName: true, role: true, email: true, pinHash: true },
+  })
+  if (!user) return null
+  return {
+    id: user.id,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    role: user.role,
+    email: user.email,
+    hasPinSet: !!user.pinHash,
+    canChangePassword: !PROFILE_ONLY_EMAIL.test(user.email),
+  }
+}
+
+export type ChangeOwnPasswordResult =
+  | { ok: true }
+  | { ok: false; reason: 'NOT_FOUND' | 'PASSWORD_NOT_AVAILABLE' | 'INVALID_CREDENTIALS' }
+
+/**
+ * Change the actor's own password and revoke their other refresh tokens in one
+ * transaction. `keepRefreshToken` is the raw refresh token of the session making
+ * the request; it survives so that session keeps working. Without it every
+ * refresh token of the user is revoked.
+ */
+export async function changeOwnPassword(
+  tenantId: string,
+  userId: string,
+  currentPassword: string,
+  newPassword: string,
+  keepRefreshToken?: string
+): Promise<ChangeOwnPasswordResult> {
+  const user = await prisma.user.findFirst({
+    where: { id: userId, tenantId },
+    select: { id: true, email: true, passwordHash: true },
+  })
+  if (!user) return { ok: false, reason: 'NOT_FOUND' }
+  if (PROFILE_ONLY_EMAIL.test(user.email)) return { ok: false, reason: 'PASSWORD_NOT_AVAILABLE' }
+
+  if (!(await verifyPassword(currentPassword, user.passwordHash))) {
+    return { ok: false, reason: 'INVALID_CREDENTIALS' }
+  }
+
+  const passwordHash = await hashPassword(newPassword)
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: userId }, data: { passwordHash } }),
+    prisma.refreshToken.deleteMany({
+      where: {
+        userId,
+        ...(keepRefreshToken ? { tokenHash: { not: hashToken(keepRefreshToken) } } : {}),
+      },
+    }),
+  ])
+
+  logger.info({ userId, tenantId }, 'Own password changed')
+
+  return { ok: true }
 }
