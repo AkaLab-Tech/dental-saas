@@ -1277,15 +1277,6 @@
     "profilesError": "Could not refresh the profiles. The list shown may be out of date and cannot be selected. Retry to continue.",
     "retry": "Retry"
   },
-  "pin": {
-    "setupTitle": "Set up your PIN",
-    "setupDescription": "A 4-digit PIN is required for automatic session locking.",
-    "enterNew": "Enter a 4-digit PIN",
-    "confirmPin": "Confirm your PIN",
-    "mismatch": "PINs don't match. Try again.",
-    "saveError": "Error saving PIN. Try again.",
-    "startOver": "Start over"
-  },
   "users": {
     "title": "Users",
     "subtitle": "Manage your clinic users and profiles",

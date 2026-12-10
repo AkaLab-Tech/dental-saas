@@ -95,7 +95,3 @@ export async function updateUserRole(userId: string, role: string): Promise<User
 export async function deleteUser(userId: string): Promise<void> {
   await apiClient.delete(`/users/${userId}`)
 }
-
-export async function setUserPin(userId: string, pin: string): Promise<void> {
-  await apiClient.put(`/users/${userId}/pin`, { pin })
-}

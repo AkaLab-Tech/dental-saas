@@ -38,19 +38,4 @@ describe('task #743 i18n keys', () => {
       ).toBeGreaterThan(0)
     }
   })
-
-  it.each([
-    'pin.setupDescription',
-    'pin.enterNew',
-    'pin.confirmPin',
-    'pin.mismatch',
-    'pin.saveError',
-    'pin.startOver',
-  ])('keeps %s, which PinSetupModal still uses', (key) => {
-    for (const [code, dict] of Object.entries(locales)) {
-      const value = getByPath(dict, key)
-      expect(value, `${code}.json is missing "${key}"`).toBeTypeOf('string')
-      expect((value as string).trim().length).toBeGreaterThan(0)
-    }
-  })
 })
