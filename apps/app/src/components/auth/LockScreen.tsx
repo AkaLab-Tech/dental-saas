@@ -23,8 +23,6 @@ const ROLE_LABELS: Record<string, string> = {
   STAFF: 'Staff',
 }
 
-type PinStep = 'enter'
-
 export function LockScreen() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -37,7 +35,6 @@ export function LockScreen() {
   const { user, logout, refreshToken } = useAuthStore()
 
   const [selectedProfile, setSelectedProfile] = useState<ProfileUser | null>(null)
-  const [step, setStep] = useState<PinStep>('enter')
   const [pin, setPin] = useState(['', '', '', ''])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -55,7 +52,7 @@ export function LockScreen() {
     if (selectedProfile) {
       setTimeout(() => inputRefs.current[0]?.focus(), 50)
     }
-  }, [selectedProfile, step])
+  }, [selectedProfile])
 
   const resetPinInput = () => {
     setPin(['', '', '', ''])
@@ -107,7 +104,6 @@ export function LockScreen() {
   const handleBack = () => {
     setSelectedProfile(null)
     setPin(['', '', '', ''])
-    setStep('enter')
     setError('')
   }
 
@@ -128,7 +124,6 @@ export function LockScreen() {
     if (loading) return
     setError('')
     setPin(['', '', '', ''])
-    setStep('enter')
 
     if (profile.hasPinSet) {
       setSelectedProfile(profile)

@@ -14,7 +14,7 @@ import {
   getExpiryDate,
   cleanupOldRefreshTokens,
 } from '../services/auth.service.js'
-import { requireAuth, canProvisionPin } from '../middleware/auth.js'
+import { requireAuth } from '../middleware/auth.js'
 import {
   createRateLimiter,
   hashLoginAccountKey,
@@ -172,7 +172,8 @@ function pinLoginTargetUserId(req: Request): string | undefined {
 // the caller's own tenant) and narrow: because the key is the TARGET, a locked
 // profile does not throttle the kiosk for anyone else. A throttle, not a hard
 // lock — at the lock screen the PIN *is* the credential, there is no fallback,
-// and recovery via setup-pin needs an ADMIN (#429), so it must expire on its own.
+// and recovery is an ADMIN resetting the PIN via PUT /api/users/:id/pin, so it must
+// expire on its own.
 const pinLoginTargetLimiter = createRateLimiter({
   windowMs: LOGIN_RATE_LIMIT_WINDOW_MS,
   limit: 10,
@@ -927,7 +928,6 @@ authRouter.get('/profiles', requireAuth, async (req, res, next) => {
     const profiles = users.map(({ pinHash, ...u }) => ({
       ...u,
       hasPinSet: !!pinHash,
-      canSetupPin: canProvisionPin(req.user!, u),
     }))
 
     res.json(profiles)
@@ -1083,91 +1083,6 @@ authRouter.post('/open-profile', requireAuth, async (req, res, next) => {
     res.json({
       profileToken,
       user: { ...userData, hasPinSet: !!pinHash },
-    })
-  } catch (e) {
-    next(e)
-  }
-})
-
-// POST /api/auth/setup-pin - Set PIN for first time (requires JWT)
-const setupPinSchema = z.object({
-  userId: z.string().min(1),
-  pin: z.string().regex(/^\d{4}$/, 'PIN must be exactly 4 digits'),
-})
-
-authRouter.post('/setup-pin', requireAuth, async (req, res, next) => {
-  try {
-    const parse = setupPinSchema.safeParse(req.body)
-    if (!parse.success) {
-      return res.status(400).json({
-        success: false,
-        error: { message: 'Invalid payload', code: 'INVALID_PAYLOAD', details: parse.error.errors },
-      })
-    }
-
-    const { userId, pin } = parse.data
-
-    // Deliberately compared against the base session's userId, not
-    // profileUserId: a profile session is already an elevated context
-    // (middleware/auth.ts overwrites req.user.role from the profile token),
-    // so treating "self" as the switched-in profile would let it provision
-    // its own credentials. Accepted cost: no self-service first-PIN setup
-    // while operating inside a profile session.
-    const isSelf = userId === req.user!.userId
-    if (!canProvisionPin(req.user!, { id: userId })) {
-      return res.status(403).json({
-        success: false,
-        error: { message: 'Insufficient permissions', code: 'FORBIDDEN' },
-      })
-    }
-
-    const user = await prisma.user.findFirst({
-      where: { id: userId, tenantId: req.user!.tenantId, isActive: true },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        role: true,
-        avatar: true,
-        pinHash: true,
-      },
-    })
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        error: { message: 'User not found', code: 'USER_NOT_FOUND' },
-      })
-    }
-
-    if (user.pinHash) {
-      return res.status(409).json({
-        success: false,
-        error: { message: 'PIN already set. Use the users page to change it.', code: 'PIN_ALREADY_SET' },
-      })
-    }
-
-    const pinHash = await hashPassword(pin)
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { pinHash },
-    })
-
-    // Only issue a role-bearing profile token when the caller is provisioning
-    // their own PIN. An ADMIN provisioning someone else's PIN must not walk
-    // away with a token for that other user's role — that would turn
-    // provisioning into an impersonation primitive.
-    const profileToken = isSelf
-      ? generateProfileToken({
-          profileUserId: user.id,
-          role: user.role,
-          tenantId: req.user!.tenantId,
-        })
-      : undefined
-
-    res.json({
-      ...(profileToken ? { profileToken } : {}),
-      user: { id: user.id, firstName: user.firstName, lastName: user.lastName, role: user.role, avatar: user.avatar, hasPinSet: true },
     })
   } catch (e) {
     next(e)

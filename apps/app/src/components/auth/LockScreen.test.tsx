@@ -195,9 +195,8 @@ describe('LockScreen (task #431)', () => {
 
   describe('profile list refetch on mount', () => {
     it('refetches even when the store already holds a non-empty list, and renders the fresh rows', async () => {
-      // A list prefetched under a profile token carries that profile's
-      // authority in canSetupPin; the base session is what will call
-      // setup-pin now, so the stale list must not be trusted.
+      // A list prefetched under a profile token is stale for hasPinSet,
+      // which decides keypad or direct open, so it must not be trusted.
       useLockStore.setState({ profiles: [{ ...allowedProfile, firstName: 'Cached' }] })
       vi.mocked(authApi.getProfiles).mockResolvedValue([blockedProfile])
 
@@ -285,7 +284,7 @@ describe('LockScreen (task #431)', () => {
     })
 
     // The approved variant shows the retained rows but forbids acting on
-    // them: a retained row can carry `canSetupPin`/`hasPinSet` computed under
+    // them: a retained row can carry `hasPinSet` computed under
     // a different session, and a click would route the operator on that stale
     // authority. This asserts the click is INERT — not merely that the
     // attribute is present, which a CSS-only fake would satisfy.
