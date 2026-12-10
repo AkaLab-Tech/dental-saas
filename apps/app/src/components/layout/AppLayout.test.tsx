@@ -188,6 +188,29 @@ describe('AppLayout', () => {
       ).toBeTruthy()
     })
 
+    it('renders the Mi perfil link (-> /profile) above Lock and Logout in the footer, for an OWNER', () => {
+      mockLockStoreState({ autoLockMinutes: 5 })
+      renderAppLayout()
+      const profile = screen.getByRole('link', { name: 'Mi perfil' })
+      const lock = screen.getByRole('button', { name: 'Bloquear' })
+      const logout = screen.getByRole('button', { name: 'Cerrar sesión' })
+      expect(profile).toHaveAttribute('href', '/profile')
+      expect(profile.parentElement).toBe(logout.parentElement)
+      expect(profile.compareDocumentPosition(lock) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(profile.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('renders the Mi perfil link for a STAFF user too', () => {
+      ;(useAuthStore as unknown as Mock).mockReturnValue({
+        isAuthenticated: true,
+        user: { ...mockUser, role: 'STAFF' },
+        logout: vi.fn(),
+        refreshToken: 'refresh-token',
+      })
+      renderAppLayout()
+      expect(screen.getByRole('link', { name: 'Mi perfil' })).toHaveAttribute('href', '/profile')
+    })
+
     it('shows all nine nav entries for an OWNER, with /settings the last one', () => {
       const { container } = renderAppLayout()
       const { nav } = getSidebar(container)

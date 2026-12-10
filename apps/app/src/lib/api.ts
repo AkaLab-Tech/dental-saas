@@ -14,6 +14,20 @@ export const apiClient = axios.create({
   withCredentials: false,
 })
 
+// PUT /me/password names this session's refresh token in the body so the server
+// spares it while revoking the others. A replay after a token refresh reuses the
+// already-serialized body (a string by then), which would carry the rotated-out
+// token and get the live session revoked, so the value is re-read at send time.
+const refreshSessionTokenInPasswordBody = (config: InternalAxiosRequestConfig) => {
+  if (config.method?.toLowerCase() !== 'put' || config.url !== '/me/password') return
+  const { refreshToken } = useAuthStore.getState()
+  if (!refreshToken) return
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data
+  if (body && typeof body === 'object' && 'refreshToken' in body) {
+    config.data = JSON.stringify({ ...body, refreshToken })
+  }
+}
+
 // Request interceptor - add access token and profile token to requests
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
@@ -25,6 +39,7 @@ apiClient.interceptors.request.use(
     if (profileToken && config.headers) {
       config.headers['X-Profile-Token'] = profileToken
     }
+    refreshSessionTokenInPasswordBody(config)
     return config
   },
   (error) => Promise.reject(error)
@@ -65,8 +80,13 @@ apiClient.interceptors.response.use(
     // credential errors (wrong password, etc.), not expired sessions.
     const isAuthRequest = originalRequest.url?.startsWith('/auth/')
 
+    // A wrong current password/PIN on /me/* is a credential error too: the
+    // session is fine, so refreshing and resending would only burn a rotation
+    // and a second rate-limit hit.
+    const isCredentialError = error.response?.data?.error?.code === 'INVALID_CREDENTIALS'
+
     // If error is 401 and we haven't retried yet
-    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRequest) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRequest && !isCredentialError) {
       const { refreshToken, logout, setTokens } = useAuthStore.getState()
 
       // If no refresh token, logout

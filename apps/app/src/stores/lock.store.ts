@@ -21,6 +21,8 @@ export interface LockActions {
   pinLogin: (userId: string, pin: string) => Promise<void>
   /** Returns true when the caller set up their own PIN (session unlocked with a fresh token). */
   setupPin: (userId: string, pin: string) => Promise<boolean>
+  /** Mirrors a self-service change (name, hasPinSet) into the cached profile and the active one. */
+  updateProfile: (userId: string, patch: Partial<ProfileUser>) => void
   reset: () => void
 }
 
@@ -97,6 +99,13 @@ export const useLockStore = create<LockState & LockActions>()(
         }))
         return false
       },
+
+      updateProfile: (userId, patch) =>
+        set((state) => ({
+          profiles: state.profiles.map((p) => (p.id === userId ? { ...p, ...patch } : p)),
+          activeUser:
+            state.activeUser?.id === userId ? { ...state.activeUser, ...patch } : state.activeUser,
+        })),
 
       reset: () => set({ ...initialState }),
     }),
