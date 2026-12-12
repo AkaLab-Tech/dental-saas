@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { api } from '../test/http.js'
 import { prisma } from '@dental/database'
-import { hashPassword } from '../services/auth.service.js'
+import { hashPassword, verifyPassword } from '../services/auth.service.js'
 import { sign } from 'jsonwebtoken'
 import { generateToken, generateProfileToken } from '../test/tokens.js'
 
@@ -158,14 +158,18 @@ describe('PIN Authentication Routes', () => {
   // ==========================================
 
   describe('PUT /api/users/:id/pin', () => {
-    it('should allow user to set their own PIN', async () => {
+    it('should reject a non-ADMIN user setting their own PIN', async () => {
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: staffUserId }, select: { pinHash: true } })
+
       const res = await api()
         .put(`/api/users/${staffUserId}/pin`)
         .set('Authorization', `Bearer ${staffToken}`)
         .send({ pin: '1234' })
 
-      expect(res.status).toBe(200)
-      expect(res.body.success).toBe(true)
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
+      const after = await prisma.user.findUniqueOrThrow({ where: { id: staffUserId }, select: { pinHash: true } })
+      expect(after.pinHash).toBe(before.pinHash)
     })
 
     it('should allow ADMIN to set PIN for another user', async () => {
@@ -176,15 +180,23 @@ describe('PIN Authentication Routes', () => {
 
       expect(res.status).toBe(200)
       expect(res.body.success).toBe(true)
+      const staff = await prisma.user.findUniqueOrThrow({ where: { id: staffUserId }, select: { pinHash: true } })
+      expect(staff.pinHash).not.toBeNull()
+      expect(await verifyPassword('5678', staff.pinHash!)).toBe(true)
     })
 
     it('should reject non-ADMIN setting PIN for another user', async () => {
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId }, select: { pinHash: true } })
+
       const res = await api()
         .put(`/api/users/${adminUserId}/pin`)
         .set('Authorization', `Bearer ${staffToken}`)
         .send({ pin: '1234' })
 
       expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
+      const after = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId }, select: { pinHash: true } })
+      expect(after.pinHash).toBe(before.pinHash)
     })
 
     // Task #742: "self" is the effective actor (the active profile), not the
@@ -200,13 +212,15 @@ describe('PIN Authentication Routes', () => {
         .send({ pin: '4321' })
 
       expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
       const owner = await prisma.user.findUnique({ where: { id: ownerUserId } })
       expect(owner?.pinHash).toBeNull()
     })
 
-    it('should let a STAFF profile on the owner base login set its own PIN', async () => {
+    it('should reject a STAFF profile on the owner base login setting its own PIN', async () => {
       const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
       const staffProfile = generateProfileToken(staffUserId, tenantId, 'STAFF')
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: staffUserId }, select: { pinHash: true } })
 
       const res = await api()
         .put(`/api/users/${staffUserId}/pin`)
@@ -214,8 +228,10 @@ describe('PIN Authentication Routes', () => {
         .set('X-Profile-Token', staffProfile)
         .send({ pin: '2468' })
 
-      expect(res.status).toBe(200)
-      expect(res.body.success).toBe(true)
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
+      const after = await prisma.user.findUniqueOrThrow({ where: { id: staffUserId }, select: { pinHash: true } })
+      expect(after.pinHash).toBe(before.pinHash)
     })
 
     it('should let an ADMIN profile set another user PIN from Usuarios', async () => {
@@ -229,38 +245,86 @@ describe('PIN Authentication Routes', () => {
         .send({ pin: '1357' })
 
       expect(res.status).toBe(200)
+      const staff = await prisma.user.findUniqueOrThrow({ where: { id: staffUserId }, select: { pinHash: true } })
+      expect(staff.pinHash).not.toBeNull()
+      expect(await verifyPassword('1357', staff.pinHash!)).toBe(true)
     })
 
-    it('should let a base user with no profile set their own PIN', async () => {
+    // Task #774: self-service PIN changes belong on PUT /api/me/pin, even for ADMIN+.
+    it('should reject an OWNER base login setting or changing their own PIN and point to PUT /api/me/pin', async () => {
       const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
 
-      const res = await api()
+      const noPinRes = await api()
         .put(`/api/users/${ownerUserId}/pin`)
         .set('Authorization', `Bearer ${baseOwnerToken}`)
         .send({ pin: '8642' })
 
-      expect(res.status).toBe(200)
-      const owner = await prisma.user.findUnique({ where: { id: ownerUserId } })
-      expect(owner?.pinHash).not.toBeNull()
-      await prisma.user.update({ where: { id: ownerUserId }, data: { pinHash: null } })
+      expect(noPinRes.status).toBe(403)
+      expect(noPinRes.body.error.code).toBe('FORBIDDEN')
+      expect(noPinRes.body.error.message).toContain('/api/me/pin')
+      const ownerWithoutPin = await prisma.user.findUniqueOrThrow({
+        where: { id: ownerUserId },
+        select: { pinHash: true },
+      })
+      expect(ownerWithoutPin.pinHash).toBeNull()
+
+      const existingHash = await hashPassword('1111')
+      await prisma.user.update({ where: { id: ownerUserId }, data: { pinHash: existingHash } })
+      try {
+        const changePinRes = await api()
+          .put(`/api/users/${ownerUserId}/pin`)
+          .set('Authorization', `Bearer ${baseOwnerToken}`)
+          .send({ pin: '8642' })
+
+        expect(changePinRes.status).toBe(403)
+        expect(changePinRes.body.error.code).toBe('FORBIDDEN')
+        expect(changePinRes.body.error.message).toContain('/api/me/pin')
+        const ownerAfter = await prisma.user.findUniqueOrThrow({
+          where: { id: ownerUserId },
+          select: { pinHash: true },
+        })
+        expect(ownerAfter.pinHash).toBe(existingHash)
+      } finally {
+        await prisma.user.update({ where: { id: ownerUserId }, data: { pinHash: null } })
+      }
+    })
+
+    it('should reject an ADMIN profile setting its own PIN and point to PUT /api/me/pin', async () => {
+      const baseOwnerToken = generateToken(ownerUserId, tenantId, 'OWNER')
+      const adminProfile = generateProfileToken(adminUserId, tenantId, 'ADMIN')
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId }, select: { pinHash: true } })
+
+      const res = await api()
+        .put(`/api/users/${adminUserId}/pin`)
+        .set('Authorization', `Bearer ${baseOwnerToken}`)
+        .set('X-Profile-Token', adminProfile)
+        .send({ pin: '7531' })
+
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
+      expect(res.body.error.message).toContain('/api/me/pin')
+      const after = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId }, select: { pinHash: true } })
+      expect(after.pinHash).toBe(before.pinHash)
     })
 
     it('should reject invalid PIN format', async () => {
       const res = await api()
         .put(`/api/users/${staffUserId}/pin`)
-        .set('Authorization', `Bearer ${staffToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ pin: '12' })
 
       expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('INVALID_PAYLOAD')
     })
 
     it('should reject non-numeric PIN', async () => {
       const res = await api()
         .put(`/api/users/${staffUserId}/pin`)
-        .set('Authorization', `Bearer ${staffToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ pin: 'abcd' })
 
       expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('INVALID_PAYLOAD')
     })
   })
 

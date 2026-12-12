@@ -1,7 +1,7 @@
 import { Router, type IRouter } from 'express'
 import { z } from 'zod'
 import { prisma, UserRole } from '@dental/database'
-import { requireMinRole, hasMinRole } from '../middleware/auth.js'
+import { requireMinRole } from '../middleware/auth.js'
 import {
   listUsers,
   getUserById,
@@ -394,25 +394,28 @@ usersRouter.delete('/:id', requireMinRole('ADMIN'), async (req, res, next) => {
 
 /**
  * PUT /api/users/:id/pin
- * Set or update a user's 4-digit PIN (self-service or ADMIN+)
+ * Set or reset another user's 4-digit PIN (ADMIN+ required; self-service uses PUT /api/me/pin)
  */
 const pinSchema = z.object({
   pin: z.string().regex(/^\d{4}$/, 'PIN must be exactly 4 digits'),
 })
 
-usersRouter.put('/:id/pin', async (req, res, next) => {
+usersRouter.put('/:id/pin', requireMinRole('ADMIN'), async (req, res, next) => {
   try {
     const tenantId = req.user!.tenantId
     const actorUserId = req.user!.profileUserId || req.user!.userId
     const { id } = req.params
 
-    // Self-service or ADMIN+ can set PIN for others. "Self" is the effective actor
-    // (the active profile), not the base login the profile runs on.
-    const isSelf = id === actorUserId
-    if (!isSelf && !hasMinRole(req.user!.role, 'ADMIN')) {
+    // Self-service PIN changes must go through PUT /api/me/pin, which requires
+    // proof of the current PIN or password. "Self" is the effective actor (the
+    // active profile), not the base login the profile runs on.
+    if (id === actorUserId) {
       return res.status(403).json({
         success: false,
-        error: { message: 'Insufficient permissions', code: 'FORBIDDEN' },
+        error: {
+          message: 'Use PUT /api/me/pin to set or change your own PIN',
+          code: 'FORBIDDEN',
+        },
       })
     }
 
