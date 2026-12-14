@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import express, { type Express, type RequestHandler } from 'express'
-import request from 'supertest'
+import { loopbackAgent } from '../test/loopback.js'
 import {
   rateLimit,
   MemoryStore,
@@ -158,13 +158,14 @@ describe('createRateLimiter', () => {
       client: null,
     })
     const app = appWith(limiter)
+    const agent = await loopbackAgent(app)
 
     for (let i = 0; i < 3; i++) {
-      const allowed = await request(app).get('/probe')
+      const allowed = await agent.get('/probe')
       expect(allowed.status).toBe(200)
     }
 
-    const blocked = await request(app).get('/probe')
+    const blocked = await agent.get('/probe')
     expect(blocked.status).toBe(429)
     expect(blocked.body).toEqual({
       success: false,
@@ -194,6 +195,7 @@ describe('createRateLimiter', () => {
       client: fake.client,
     })
     const app = appWith(limiter)
+    const agent = await loopbackAgent(app)
 
     // #420: a client turns the store into a FallbackStore wrapping the
     // Redis-backed store, not a bare RedisStore — the assertions below (the
@@ -202,10 +204,10 @@ describe('createRateLimiter', () => {
     expect(store).toBeInstanceOf(FallbackStore)
     expect(store).not.toBeInstanceOf(MemoryStore)
 
-    expect((await request(app).get('/probe')).status).toBe(200)
-    expect((await request(app).get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(200)
 
-    const third = await request(app).get('/probe')
+    const third = await agent.get('/probe')
     expect(third.status).toBe(429)
     expect(third.body.error.code).toBe('RATE_LIMITED')
 
@@ -244,12 +246,14 @@ describe('createRateLimiter', () => {
       }).limiter
 
     const appA = appWith(build('aaa', fakeA))
+    const agentA = await loopbackAgent(appA)
     const appB = appWith(build('bbb', fakeB))
+    const agentB = await loopbackAgent(appB)
 
     // Drive both limiters from the same identity.
     for (let i = 0; i < 3; i++) {
-      await request(appA).get('/probe')
-      await request(appB).get('/probe')
+      await agentA.get('/probe')
+      await agentB.get('/probe')
     }
 
     const keysA = keysSeen(fakeA)
@@ -283,17 +287,19 @@ describe('createRateLimiter', () => {
       }).limiter
 
     const appA = appWith(build('alpha'))
+    const agentA = await loopbackAgent(appA)
     const appB = appWith(build('beta'))
+    const agentB = await loopbackAgent(appB)
 
     // Exhaust A.
-    expect((await request(appA).get('/probe')).status).toBe(200)
-    expect((await request(appA).get('/probe')).status).toBe(200)
-    expect((await request(appA).get('/probe')).status).toBe(429)
+    expect((await agentA.get('/probe')).status).toBe(200)
+    expect((await agentA.get('/probe')).status).toBe(200)
+    expect((await agentA.get('/probe')).status).toBe(429)
 
     // B is untouched by A's exhaustion.
-    expect((await request(appB).get('/probe')).status).toBe(200)
-    expect((await request(appB).get('/probe')).status).toBe(200)
-    expect((await request(appB).get('/probe')).status).toBe(429)
+    expect((await agentB.get('/probe')).status).toBe(200)
+    expect((await agentB.get('/probe')).status).toBe(200)
+    expect((await agentB.get('/probe')).status).toBe(429)
 
     expect(keysSeen(fake).sort()).toEqual(['rl:alpha:198.51.100.4', 'rl:beta:198.51.100.4'])
   })
@@ -333,9 +339,10 @@ describe('createRateLimiter', () => {
       client: brokenClient,
     })
     const app = appWith(limiter)
+    const agent = await loopbackAgent(app)
 
-    const first = await request(app).get('/probe')
-    const second = await request(app).get('/probe')
+    const first = await agent.get('/probe')
+    const second = await agent.get('/probe')
     expect(first.status).toBe(200)
     expect(second.status).toBe(200)
 
@@ -344,7 +351,7 @@ describe('createRateLimiter', () => {
     // per-process memory secondary — NOT the pre-#420 unlimited pass-through
     // (that old behaviour is exactly what this test used to assert; do not
     // restore it).
-    const third = await request(app).get('/probe')
+    const third = await agent.get('/probe')
     expect(third.status).toBe(429)
     expect(third.body).toEqual({
       success: false,
@@ -380,12 +387,13 @@ describe('FallbackStore', () => {
       passOnStoreError: true,
     })
     const app = appWith(limiter)
+    const agent = await loopbackAgent(app)
 
-    expect((await request(app).get('/probe')).status).toBe(200)
-    expect((await request(app).get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(200)
     // The primary is dead for the whole test, yet the ceiling still bites —
     // this is the property that distinguishes "degrade" from "fail open".
-    expect((await request(app).get('/probe')).status).toBe(429)
+    expect((await agent.get('/probe')).status).toBe(429)
 
     expect(primary.incrementCalls).toBeGreaterThanOrEqual(3)
   })

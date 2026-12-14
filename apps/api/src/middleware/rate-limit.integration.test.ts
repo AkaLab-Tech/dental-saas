@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import express, { type Express, type RequestHandler } from 'express'
-import request from 'supertest'
+import { loopbackAgent } from '../test/loopback.js'
 import { Redis } from 'ioredis'
 import { createRateLimiter, resetRateLimiterRegistry } from './rate-limit.js'
 
@@ -127,11 +127,12 @@ describe.skipIf(!redisReachable)('rate-limit-redis against real Redis (#420)', (
       client,
     })
     const app = appWith(limiter)
+    const agent = await loopbackAgent(app)
 
-    expect((await request(app).get('/probe')).status).toBe(200)
-    expect((await request(app).get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(200)
 
-    const third = await request(app).get('/probe')
+    const third = await agent.get('/probe')
     expect(third.status).toBe(429)
     expect(third.body.error.code).toBe('RATE_LIMITED')
 
@@ -154,18 +155,19 @@ describe.skipIf(!redisReachable)('rate-limit-redis against real Redis (#420)', (
       client,
     })
     const app = appWith(limiter)
+    const agent = await loopbackAgent(app)
 
-    expect((await request(app).get('/probe')).status).toBe(200)
-    expect((await request(app).get('/probe')).status).toBe(429)
+    expect((await agent.get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(429)
 
     // The window has NOT expired yet: still blocked.
-    expect((await request(app).get('/probe')).status).toBe(429)
+    expect((await agent.get('/probe')).status).toBe(429)
 
     await new Promise((resolve) => setTimeout(resolve, windowMs + 250))
 
     // Only a real server's PTTL/expiry can prove this: the bucket actually
     // reset, not just "the fake said so".
-    expect((await request(app).get('/probe')).status).toBe(200)
+    expect((await agent.get('/probe')).status).toBe(200)
   })
 
   it('keeps two limiters in disjoint keyspaces against a real Redis keyspace (prefix disjointness)', async () => {
@@ -185,18 +187,20 @@ describe.skipIf(!redisReachable)('rate-limit-redis against real Redis (#420)', (
       }).limiter
 
     const appA = appWith(build(prefixA))
+    const agentA = await loopbackAgent(appA)
     const appB = appWith(build(prefixB))
+    const agentB = await loopbackAgent(appB)
 
     // Exhaust A.
-    expect((await request(appA).get('/probe')).status).toBe(200)
-    expect((await request(appA).get('/probe')).status).toBe(200)
-    expect((await request(appA).get('/probe')).status).toBe(429)
+    expect((await agentA.get('/probe')).status).toBe(200)
+    expect((await agentA.get('/probe')).status).toBe(200)
+    expect((await agentA.get('/probe')).status).toBe(429)
 
     // B, driven by the same identity, is untouched — this is only meaningful
     // proof against a real, shared keyspace (a fake keeps a Map per test).
-    expect((await request(appB).get('/probe')).status).toBe(200)
-    expect((await request(appB).get('/probe')).status).toBe(200)
-    expect((await request(appB).get('/probe')).status).toBe(429)
+    expect((await agentB.get('/probe')).status).toBe(200)
+    expect((await agentB.get('/probe')).status).toBe(200)
+    expect((await agentB.get('/probe')).status).toBe(429)
 
     // Each app saw 3 total requests (2 allowed + the 429 itself also
     // increments); disjointness means each key reflects only its OWN app's
@@ -229,16 +233,17 @@ describe.skipIf(!redisReachable)('rate-limit-redis against real Redis (#420)', (
         client: deadClient,
       })
       const app = appWith(limiter)
+      const agent = await loopbackAgent(app)
 
       // Requests succeed rather than erroring...
-      const first = await request(app).get('/probe')
-      const second = await request(app).get('/probe')
+      const first = await agent.get('/probe')
+      const second = await agent.get('/probe')
       expect(first.status).toBe(200)
       expect(second.status).toBe(200)
 
       // ...and, with FallbackStore in place, they are still limited by the
       // per-process memory secondary — not an unlimited pass-through.
-      const third = await request(app).get('/probe')
+      const third = await agent.get('/probe')
       expect(third.status).toBe(429)
       for (const response of [first, second, third]) {
         expect(response.status).not.toBe(500)

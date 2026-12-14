@@ -13,5 +13,23 @@ export default tseslint.config(
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/no-explicit-any': 'warn',
     },
+  },
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/test/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'supertest',
+              message:
+                'Do not hand an unbound app to supertest: it binds a wildcard port that another local process can answer. Use api() from src/test/http.ts or loopbackAgent() from src/test/loopback.ts.',
+            },
+          ],
+        },
+      ],
+    },
   }
 )
