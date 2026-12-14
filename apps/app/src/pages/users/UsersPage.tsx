@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth.store'
 import { useLockStore } from '@/stores/lock.store'
 import { ROLE_HIERARCHY } from '@/lib/constants'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { ChangeUserPinDialog } from './ChangeUserPinDialog'
 import {
   listUsers,
   createUser,
@@ -32,7 +33,9 @@ const ROLE_STYLES: Record<string, string> = {
   STAFF: 'bg-gray-100 text-gray-700',
 }
 
-const ASSIGNABLE_ROLES = ['ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'STAFF'] as const
+// OWNER is only offered from the row menu, never when creating a user.
+const CREATABLE_ROLES = ['ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'STAFF'] as const
+const ROW_MENU_ROLES = ['OWNER', ...CREATABLE_ROLES] as const
 
 const ROLE_LABELS: Record<string, string> = {
   OWNER: 'Owner',
@@ -65,6 +68,9 @@ export function UsersPage() {
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [userToDelete, setUserToDelete] = useState<UserProfile | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [userToPromote, setUserToPromote] = useState<UserProfile | null>(null)
+  const [isPromoting, setIsPromoting] = useState(false)
+  const [userForPin, setUserForPin] = useState<UserProfile | null>(null)
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
 
   // Create form
@@ -151,17 +157,24 @@ export function UsersPage() {
       await fetchData()
       fetchProfiles()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : t('users.createError')
+      const limitMsg = planLimitMessage(err, form.role)
+      const msg = limitMsg ?? (err instanceof Error ? err.message : t('users.createError'))
       setFormError(msg)
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  const updateErrorMessage = (err: unknown) =>
+  const planLimitMessage = (err: unknown, role: string): string | null => {
+    if (!(err instanceof AxiosError) || err.response?.data?.error?.code !== 'PLAN_LIMIT_EXCEEDED') return null
+    const limit = err.response.data.error.limit
+    return role === 'DOCTOR' ? t('doctors.limitBanner.body', { limit }) : t('users.adminLimitReached', { limit })
+  }
+
+  const updateErrorMessage = (err: unknown, role?: string) =>
     err instanceof AxiosError && err.response?.data?.error?.code === 'LAST_OWNER'
       ? t('users.lastOwnerError')
-      : t('users.updateError')
+      : (role && planLimitMessage(err, role)) || t('users.updateError')
 
   const handleToggleActive = async (user: UserProfile) => {
     try {
@@ -181,7 +194,19 @@ export function UsersPage() {
       await fetchData()
       fetchProfiles()
     } catch (err) {
-      setError(updateErrorMessage(err))
+      setError(updateErrorMessage(err, role))
+    }
+  }
+
+  const handleConfirmPromote = async () => {
+    if (!userToPromote) return
+    const target = userToPromote
+    setIsPromoting(true)
+    try {
+      await handleRoleChange(target, 'OWNER')
+    } finally {
+      setIsPromoting(false)
+      setUserToPromote(null)
     }
   }
 
@@ -231,7 +256,7 @@ export function UsersPage() {
             <span className="text-sm text-gray-600">{t('users.planLimits')}:</span>
           </div>
           <span className="text-sm font-medium text-gray-700">
-            {t('users.admins')}: {stats.counts['ADMIN'] || 0}/{stats.limits.maxAdmins}
+            {t('users.admins')}: {(stats.counts['OWNER'] || 0) + (stats.counts['ADMIN'] || 0) + (stats.counts['CLINIC_ADMIN'] || 0)}/{stats.limits.maxAdmins}
           </span>
           <span className="text-sm font-medium text-gray-700">
             {t('users.doctors')}: {stats.counts['DOCTOR'] || 0}/{stats.limits.maxDoctors}
@@ -336,15 +361,29 @@ export function UsersPage() {
                           {openMenuId === user.id && (
                             <div className="absolute right-0 mt-1 w-52 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50">
                               {/* Role change */}
-                              {ASSIGNABLE_ROLES.filter((r) => r !== user.role).map((role) => (
+                              {ROW_MENU_ROLES.filter(
+                                (r) => r !== user.role && (r !== 'OWNER' || can(Permission.USERS_PROMOTE_OWNER))
+                              ).map((role) => (
                                 <button
                                   key={role}
-                                  onClick={() => { handleRoleChange(user, role); setOpenMenuId(null) }}
+                                  onClick={() => {
+                                    if (role === 'OWNER') setUserToPromote(user)
+                                    else handleRoleChange(user, role)
+                                    setOpenMenuId(null)
+                                  }}
                                   className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                                 >
                                   {t('users.editRole')}: {ROLE_LABELS[role] || role}
                                 </button>
                               ))}
+                              {user.hasPinSet && effectiveRank > (ROLE_HIERARCHY[user.role as keyof typeof ROLE_HIERARCHY] ?? 0) && (
+                                <button
+                                  onClick={() => { setUserForPin(user); setOpenMenuId(null) }}
+                                  className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                                >
+                                  {t('users.changePin')}
+                                </button>
+                              )}
                               <hr className="my-1 border-gray-100" />
                               {/* Toggle active */}
                               <button
@@ -484,7 +523,7 @@ export function UsersPage() {
                     onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as CreateUserData['role'] }))}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   >
-                    {ASSIGNABLE_ROLES.map((role) => (
+                    {CREATABLE_ROLES.map((role) => (
                       <option key={role} value={role}>{ROLE_LABELS[role] || role}</option>
                     ))}
                   </select>
@@ -511,6 +550,36 @@ export function UsersPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Owner promotion confirmation */}
+      <ConfirmDialog
+        isOpen={!!userToPromote}
+        onClose={() => setUserToPromote(null)}
+        onConfirm={handleConfirmPromote}
+        title={t('users.promoteOwnerTitle')}
+        message={t('users.promoteOwnerMessage', {
+          name: `${userToPromote?.firstName} ${userToPromote?.lastName}`,
+        })}
+        confirmText={t('users.promoteOwnerConfirm')}
+        cancelText={t('common.cancel')}
+        variant="warning"
+        isLoading={isPromoting}
+      />
+
+      {/* PIN reset */}
+      {userForPin && (
+        <ChangeUserPinDialog
+          userId={userForPin.id}
+          name={`${userForPin.firstName} ${userForPin.lastName}`}
+          onClose={() => setUserForPin(null)}
+          onSaved={() => {
+            setUserForPin(null)
+            setSuccessMessage(t('myProfile.pinSaved'))
+            fetchData()
+            fetchProfiles()
+          }}
+        />
       )}
 
       {/* Delete confirmation */}
