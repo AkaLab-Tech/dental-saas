@@ -1310,6 +1310,7 @@
     "createSuccess": "User created successfully",
     "createError": "Error creating user",
     "updateError": "Error updating user",
+    "lastOwnerError": "At least one active user with the Owner role must remain.",
     "deleteSuccess": "User deleted successfully",
     "deleteError": "Error deleting user",
     "deactivated": "User deactivated",

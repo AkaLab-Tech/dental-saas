@@ -4,6 +4,7 @@ import { api } from '../test/http.js'
 import { prisma } from '@dental/database'
 import { hashPassword, verifyPassword } from '../services/auth.service.js'
 import { generateToken, generateProfileToken } from '../test/tokens.js'
+import { burstBehindTableLock } from '../test/table-lock-barrier.js'
 
 // PUT /api/users/:id applies the role hierarchy to a user's email and active
 // status: a requester may change them on themselves, or on a user whose role
@@ -548,6 +549,318 @@ describe('/api/users/:id — role hierarchy', () => {
 
       expect(res.status).toBe(403)
       expect((await stored(ids.clinicAdmin)).isActive).toBe(true)
+    })
+  })
+})
+
+// Task #780: a tenant keeps at least one ACTIVE OWNER. Every case here builds
+// its own tenant: the shared fixture above holds two OWNERs and several tests
+// lower them, so reusing it would either hide the "last OWNER" state or leak
+// into those tests. Each rejection asserts the status, the code AND the stored
+// row, because a 409 alone would still pass if the write had happened first.
+describe('keeping one active OWNER per tenant (#780)', () => {
+  const run = crypto.randomBytes(4).toString('hex')
+  const LAST_OWNER_MESSAGE = 'The clinic must keep at least one active owner'
+  const tenantIds: string[] = []
+  const planIds: string[] = []
+  let passwordHash: string
+
+  beforeAll(async () => {
+    passwordHash = await hashPassword('Password123!')
+  })
+
+  afterAll(async () => {
+    for (const id of tenantIds) {
+      await prisma.refreshToken.deleteMany({ where: { user: { tenantId: id } } })
+      await prisma.subscription.deleteMany({ where: { tenantId: id } })
+      await prisma.user.deleteMany({ where: { tenantId: id } })
+      await prisma.tenant.delete({ where: { id } }).catch(() => {})
+    }
+    for (const id of planIds) await prisma.plan.delete({ where: { id } }).catch(() => {})
+  })
+
+  type Spec = { role: 'OWNER' | 'ADMIN' | 'STAFF'; isActive?: boolean; pinHash?: string }
+
+  /** A fresh tenant with one user per spec entry, keyed by the entry's name. */
+  async function makeTenant<K extends string>(
+    label: string,
+    users: Record<K, Spec>,
+    opts: { maxAdmins?: number } = {}
+  ) {
+    const tenant = await prisma.tenant.create({
+      data: { name: `Last owner ${label}`, slug: `last-owner-${label}-${run}` },
+    })
+    tenantIds.push(tenant.id)
+    if (opts.maxAdmins) {
+      const plan = await prisma.plan.create({
+        data: {
+          name: `last-owner-${label}-${run}`,
+          displayName: `Last owner ${label}`,
+          price: 0,
+          maxAdmins: opts.maxAdmins,
+          maxDoctors: 3,
+          maxPatients: 50,
+        },
+      })
+      planIds.push(plan.id)
+      await prisma.subscription.create({
+        data: {
+          tenantId: tenant.id,
+          planId: plan.id,
+          status: 'ACTIVE',
+          currentPeriodStart: new Date(),
+          currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        },
+      })
+    }
+    const ids = {} as Record<K, string>
+    for (const [key, spec] of Object.entries<Spec>(users)) {
+      const user = await prisma.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: `${key}-${label}-${run}@last-owner.test`,
+          firstName: key,
+          lastName: 'LastOwner',
+          passwordHash,
+          role: spec.role,
+          isActive: spec.isActive ?? true,
+          pinHash: spec.pinHash,
+        },
+      })
+      ids[key as K] = user.id
+    }
+    return { tenantId: tenant.id, ids }
+  }
+
+  const stored = (id: string) =>
+    prisma.user.findUniqueOrThrow({ where: { id }, select: { role: true, isActive: true, firstName: true } })
+
+  function putRole(tenantId: string, actorId: string, id: string, role: string, profile?: { id: string; role: string }) {
+    const req = api()
+      .put(`/api/users/${id}/role`)
+      .set('Authorization', `Bearer ${generateToken(actorId, tenantId, 'OWNER')}`)
+    if (profile) req.set('X-Profile-Token', generateProfileToken(profile.id, tenantId, profile.role))
+    return req.send({ role })
+  }
+
+  function putUser(tenantId: string, actorId: string, id: string, body: object) {
+    return api()
+      .put(`/api/users/${id}`)
+      .set('Authorization', `Bearer ${generateToken(actorId, tenantId, 'OWNER')}`)
+      .send(body)
+  }
+
+  function expectLastOwner(res: {
+    status: number
+    body: { success: boolean; error: { code: string; message: string } }
+  }) {
+    expect(res.status).toBe(409)
+    expect(res.body.success).toBe(false)
+    expect(res.body.error.code).toBe('LAST_OWNER')
+    expect(res.body.error.message).toBe(LAST_OWNER_MESSAGE)
+  }
+
+  describe('PUT /api/users/:id/role', () => {
+    it('rejects the only active OWNER lowering their own role and keeps OWNER', async () => {
+      const { tenantId, ids } = await makeTenant('role-sole', { owner: { role: 'OWNER' }, staff: { role: 'STAFF' } })
+
+      const res = await putRole(tenantId, ids.owner, ids.owner, 'STAFF')
+
+      expectLastOwner(res)
+      expect((await stored(ids.owner)).role).toBe('OWNER')
+    })
+
+    it('does not count an inactive second OWNER: lowering the only active OWNER is still rejected', async () => {
+      const { tenantId, ids } = await makeTenant('role-inactive-second', {
+        owner: { role: 'OWNER' },
+        gone: { role: 'OWNER', isActive: false },
+      })
+
+      const res = await putRole(tenantId, ids.owner, ids.owner, 'DOCTOR')
+
+      expectLastOwner(res)
+      expect((await stored(ids.owner)).role).toBe('OWNER')
+    })
+
+    it('rejects the rule through a PIN profile acting on another user login', async () => {
+      // The terminal is signed in as an ADMIN; the sole OWNER has unlocked
+      // their profile on it and lowers their own role.
+      const { tenantId, ids } = await makeTenant('role-profile', {
+        owner: { role: 'OWNER' },
+        admin: { role: 'ADMIN' },
+      })
+
+      const res = await putRole(tenantId, ids.admin, ids.owner, 'STAFF', { id: ids.owner, role: 'OWNER' })
+
+      expectLastOwner(res)
+      expect((await stored(ids.owner)).role).toBe('OWNER')
+    })
+
+    it('answers LAST_OWNER, not the plan-limit error, for a sole OWNER on a full plan picking ADMIN', async () => {
+      // No subscription: the free plan applies, one admin, already filled by the OWNER.
+      const { tenantId, ids } = await makeTenant('role-full-plan', { owner: { role: 'OWNER' } })
+
+      const res = await putRole(tenantId, ids.owner, ids.owner, 'ADMIN')
+
+      expectLastOwner(res)
+      expect(res.body.error.message).not.toMatch(/limit/i)
+      expect((await stored(ids.owner)).role).toBe('OWNER')
+    })
+
+    it('allows OWNER to OWNER on the only OWNER', async () => {
+      const { tenantId, ids } = await makeTenant('role-same', { owner: { role: 'OWNER' } })
+
+      const res = await putRole(tenantId, ids.owner, ids.owner, 'OWNER')
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.owner)).role).toBe('OWNER')
+    })
+
+    it('allows a role change on an inactive OWNER when no other OWNER is active', async () => {
+      const { tenantId, ids } = await makeTenant('role-inactive-target', {
+        owner: { role: 'OWNER', isActive: false },
+        admin: { role: 'ADMIN' },
+      })
+
+      const res = await putRole(tenantId, ids.admin, ids.owner, 'STAFF', { id: ids.admin, role: 'OWNER' })
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.owner)).role).toBe('STAFF')
+    })
+
+    it('does not apply to a non-OWNER target', async () => {
+      const { tenantId, ids } = await makeTenant('role-non-owner', { owner: { role: 'OWNER' }, staff: { role: 'STAFF' } })
+
+      const res = await putRole(tenantId, ids.owner, ids.staff, 'DOCTOR')
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.staff)).role).toBe('DOCTOR')
+    })
+
+    it('allows an OWNER to lower their own role when another OWNER is active', async () => {
+      const { tenantId, ids } = await makeTenant('role-two-self', { owner: { role: 'OWNER' }, other: { role: 'OWNER' } })
+
+      const res = await putRole(tenantId, ids.owner, ids.owner, 'DOCTOR')
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.owner)).role).toBe('DOCTOR')
+      expect((await stored(ids.other)).role).toBe('OWNER')
+    })
+
+    it("allows an OWNER to lower the other OWNER's role when two are active", async () => {
+      const { tenantId, ids } = await makeTenant('role-two-other', { owner: { role: 'OWNER' }, other: { role: 'OWNER' } })
+
+      const res = await putRole(tenantId, ids.owner, ids.other, 'DOCTOR')
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.other)).role).toBe('DOCTOR')
+      expect((await stored(ids.owner)).role).toBe('OWNER')
+    })
+
+    it('support path: lower one OWNER to STAFF, reset their PIN, restore OWNER, all 200', async () => {
+      // The plan allows several admins, so restoring OWNER is not stopped by the limit.
+      const { tenantId, ids } = await makeTenant(
+        'support',
+        { owner: { role: 'OWNER' }, other: { role: 'OWNER' } },
+        { maxAdmins: 5 }
+      )
+
+      const lowered = await putRole(tenantId, ids.owner, ids.other, 'STAFF')
+      const pin = await api()
+        .put(`/api/users/${ids.other}/pin`)
+        .set('Authorization', `Bearer ${generateToken(ids.owner, tenantId, 'OWNER')}`)
+        .send({ pin: '7482' })
+      const restored = await putRole(tenantId, ids.owner, ids.other, 'OWNER')
+
+      expect([lowered.status, pin.status, restored.status]).toEqual([200, 200, 200])
+      const row = await prisma.user.findUniqueOrThrow({ where: { id: ids.other }, select: { role: true, pinHash: true } })
+      expect(row.role).toBe('OWNER')
+      expect(await verifyPassword('7482', row.pinHash!)).toBe(true)
+    })
+  })
+
+  describe('PUT /api/users/:id with isActive: false', () => {
+    it('rejects the only active OWNER deactivating themselves and stores no field of the request', async () => {
+      const { tenantId, ids } = await makeTenant('active-sole', { owner: { role: 'OWNER' } })
+
+      const res = await putUser(tenantId, ids.owner, ids.owner, { isActive: false, firstName: 'Renamed' })
+
+      expectLastOwner(res)
+      expect(await stored(ids.owner)).toEqual({ role: 'OWNER', isActive: true, firstName: 'owner' })
+    })
+
+    it('does not count an inactive second OWNER', async () => {
+      const { tenantId, ids } = await makeTenant('active-inactive-second', {
+        owner: { role: 'OWNER' },
+        gone: { role: 'OWNER', isActive: false },
+      })
+
+      const res = await putUser(tenantId, ids.owner, ids.owner, { isActive: false })
+
+      expectLastOwner(res)
+      expect((await stored(ids.owner)).isActive).toBe(true)
+    })
+
+    it('rejects the rule through a PIN profile acting on another user login', async () => {
+      const { tenantId, ids } = await makeTenant('active-profile', {
+        owner: { role: 'OWNER' },
+        admin: { role: 'ADMIN' },
+      })
+
+      const res = await api()
+        .put(`/api/users/${ids.owner}`)
+        .set('Authorization', `Bearer ${generateToken(ids.admin, tenantId, 'ADMIN')}`)
+        .set('X-Profile-Token', generateProfileToken(ids.owner, tenantId, 'OWNER'))
+        .send({ isActive: false })
+
+      expectLastOwner(res)
+      expect((await stored(ids.owner)).isActive).toBe(true)
+    })
+
+    it('allows an OWNER to deactivate themselves when another OWNER is active', async () => {
+      const { tenantId, ids } = await makeTenant('active-two', { owner: { role: 'OWNER' }, other: { role: 'OWNER' } })
+
+      const res = await putUser(tenantId, ids.owner, ids.owner, { isActive: false })
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.owner)).isActive).toBe(false)
+    })
+
+    it('allows deactivating an inactive OWNER (no change in the active count)', async () => {
+      const { tenantId, ids } = await makeTenant('active-already-off', {
+        owner: { role: 'OWNER', isActive: false },
+        admin: { role: 'ADMIN' },
+      })
+
+      const res = await putUser(tenantId, ids.owner, ids.owner, { isActive: false })
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.owner)).isActive).toBe(false)
+    })
+  })
+
+  describe('concurrency', () => {
+    it('two simultaneous demotions of the only two OWNERs give one 200, one 409 and one active OWNER', async () => {
+      // Each OWNER lowers the other. Without a lock both read "the other is
+      // still an OWNER" and both write, leaving the tenant with none. The
+      // barrier holds the users writes until both requests are waiting on
+      // something (the users table or the tenant row), then releases them
+      // together: the worst-case interleaving, every time.
+      const { tenantId, ids } = await makeTenant('race', { a: { role: 'OWNER' }, b: { role: 'OWNER' } })
+
+      const { results, parkedAtRelease } = await burstBehindTableLock(
+        'users',
+        2,
+        (i) => (i === 0 ? putRole(tenantId, ids.a, ids.b, 'STAFF') : putRole(tenantId, ids.b, ids.a, 'STAFF')),
+        { countAnyLockWait: true }
+      )
+
+      // Both requests were held back before release; otherwise they ran one
+      // after the other and the assertions below would pass for the wrong reason.
+      expect(parkedAtRelease).toBe(2)
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409])
+      expect(results.find((r) => r.status === 409)!.body.error.code).toBe('LAST_OWNER')
+      expect(await prisma.user.count({ where: { tenantId, role: 'OWNER', isActive: true } })).toBe(1)
     })
   })
 })

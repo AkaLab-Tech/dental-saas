@@ -27,7 +27,7 @@ import { prisma } from '@dental/database'
 // ever changes, a table lock here becomes cross-file interference.
 
 /** Tables a barrier may lock. A fixed union, because the name is interpolated. */
-export type BarrierTable = 'password_reset_tokens'
+export type BarrierTable = 'password_reset_tokens' | 'users'
 
 export interface BarrierResult<T> {
   results: T[]
@@ -35,7 +35,18 @@ export interface BarrierResult<T> {
   parkedAtRelease: number
 }
 
-async function countParked(table: BarrierTable): Promise<number> {
+async function countParked(table: BarrierTable, anyLockWait: boolean): Promise<number> {
+  if (anyLockWait) {
+    // Every backend of this database waiting on ANY lock: a relation lock, a
+    // row lock or another transaction's id. A request queued on a row lock
+    // (e.g. the tenant row taken before the write) never shows up in
+    // pg_locks under the named table, and would time the barrier out.
+    const waiting = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*)::bigint AS n
+      FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`
+    return Number(waiting[0].n)
+  }
   const rows = await prisma.$queryRaw<{ n: bigint }[]>`
     SELECT count(*)::bigint AS n
     FROM pg_locks l
@@ -52,7 +63,17 @@ export async function burstBehindTableLock<T>(
   table: BarrierTable,
   count: number,
   send: (index: number) => PromiseLike<T>,
-  { deadlineMs = 10_000 }: { deadlineMs?: number } = {}
+  {
+    deadlineMs = 10_000,
+    countAnyLockWait = false,
+  }: {
+    deadlineMs?: number
+    /**
+     * Count requests waiting on any lock, not only on `table`. Needed when a
+     * request can queue behind another's row lock before reaching its write.
+     */
+    countAnyLockWait?: boolean
+  } = {}
 ): Promise<BarrierResult<T>> {
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
@@ -89,7 +110,7 @@ export async function burstBehindTableLock<T>(
 
     const deadline = Date.now() + deadlineMs
     for (;;) {
-      parkedAtRelease = await countParked(table)
+      parkedAtRelease = await countParked(table, countAnyLockWait)
       if (parkedAtRelease + settled >= count) break
       if (Date.now() > deadline) {
         throw new Error(

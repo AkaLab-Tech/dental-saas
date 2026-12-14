@@ -2,8 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import * as userService from './user.service.js'
 
 // Mock prisma
-vi.mock('@dental/database', () => ({
-  prisma: {
+vi.mock('@dental/database', () => {
+  const prisma = {
+    // Interactive transactions run their callback against the same mock client.
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
+    $queryRaw: vi.fn(),
     subscription: {
       findUnique: vi.fn(),
     },
@@ -19,16 +22,19 @@ vi.mock('@dental/database', () => ({
     refreshToken: {
       deleteMany: vi.fn(),
     },
-  },
-  UserRole: {
-    SUPER_ADMIN: 'SUPER_ADMIN',
-    OWNER: 'OWNER',
-    ADMIN: 'ADMIN',
-    CLINIC_ADMIN: 'CLINIC_ADMIN',
-    DOCTOR: 'DOCTOR',
-    STAFF: 'STAFF',
-  },
-}))
+  }
+  return {
+    prisma,
+    UserRole: {
+      SUPER_ADMIN: 'SUPER_ADMIN',
+      OWNER: 'OWNER',
+      ADMIN: 'ADMIN',
+      CLINIC_ADMIN: 'CLINIC_ADMIN',
+      DOCTOR: 'DOCTOR',
+      STAFF: 'STAFF',
+    },
+  }
+})
 
 // Mock auth service
 vi.mock('./auth.service.js', () => ({
@@ -291,7 +297,7 @@ describe('user.service', () => {
 
       expect(prisma.user.findFirst).toHaveBeenCalledWith({
         where: { id: 'user-from-tenant-1', tenantId: 'tenant-2' },
-        select: { id: true, role: true },
+        select: { id: true, role: true, isActive: true },
       })
       expect(prisma.user.update).not.toHaveBeenCalled()
     })
@@ -542,6 +548,238 @@ describe('user.service', () => {
         expect(prisma.user.update).toHaveBeenCalledWith(
           expect.objectContaining({ where: { id: targetId }, data: { role: 'DOCTOR' } })
         )
+      })
+    })
+  })
+
+  describe('keeping one active OWNER per tenant', () => {
+    const LAST_OWNER_ERROR = 'The clinic must keep at least one active owner'
+    const owner = { userId: 'owner-1', role: 'OWNER' }
+
+    function givenTarget(over: { id?: string; role?: string; isActive?: boolean }, otherActiveOwners: number) {
+      vi.mocked(prisma.user.findFirst).mockResolvedValue({
+        id: 'owner-1',
+        role: 'OWNER',
+        isActive: true,
+        ...over,
+      } as never)
+      vi.mocked(prisma.user.count).mockResolvedValue(otherActiveOwners)
+      vi.mocked(prisma.subscription.findUnique).mockResolvedValue(null)
+      vi.mocked(prisma.user.groupBy).mockResolvedValue([] as never)
+      vi.mocked(prisma.user.update).mockResolvedValue({ id: 'owner-1', role: 'STAFF', isActive: false } as never)
+    }
+
+    describe('updateUserRole', () => {
+      it('rejects lowering the only active OWNER and writes nothing', async () => {
+        givenTarget({}, 0)
+
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'STAFF', owner)
+
+        expect(result).toEqual({ success: false, error: LAST_OWNER_ERROR, code: 'LAST_OWNER' })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it('counts only OTHER ACTIVE OWNERs of the same tenant', async () => {
+        givenTarget({}, 0)
+
+        await userService.updateUserRole('tenant-1', 'owner-1', 'STAFF', owner)
+
+        expect(prisma.user.count).toHaveBeenCalledWith({
+          where: { tenantId: 'tenant-1', role: 'OWNER', isActive: true, id: { not: 'owner-1' } },
+        })
+      })
+
+      it('locks the tenant row inside a transaction before reading the target', async () => {
+        givenTarget({}, 1)
+        const order: string[] = []
+        vi.mocked(prisma.$queryRaw).mockImplementation((async () => {
+          order.push('lock')
+          return []
+        }) as never)
+        vi.mocked(prisma.user.findFirst).mockImplementation((async () => {
+          order.push('read')
+          return { id: 'owner-1', role: 'OWNER', isActive: true }
+        }) as never)
+
+        await userService.updateUserRole('tenant-1', 'owner-1', 'STAFF', owner)
+
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+        expect(order).toEqual(['lock', 'read'])
+      })
+
+      it('allows lowering an OWNER when another active OWNER exists', async () => {
+        givenTarget({}, 1)
+
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'STAFF', owner)
+
+        expect(result.success).toBe(true)
+        expect(prisma.user.update).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: 'owner-1' }, data: { role: 'STAFF' } })
+        )
+      })
+
+      it('does not count an inactive second OWNER: lowering the only active OWNER is still rejected', async () => {
+        // The mocked count stands for "no OTHER ACTIVE owner"; the inactive one
+        // is excluded by the isActive filter, asserted on the query below.
+        givenTarget({}, 0)
+
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'ADMIN', owner)
+
+        expect(result).toEqual({ success: false, error: LAST_OWNER_ERROR, code: 'LAST_OWNER' })
+        expect(vi.mocked(prisma.user.count).mock.calls[0][0]).toMatchObject({ where: { isActive: true } })
+      })
+
+      it('does not reject OWNER to OWNER on the only OWNER', async () => {
+        givenTarget({}, 0)
+        vi.mocked(prisma.user.update).mockResolvedValue({ id: 'owner-1', role: 'OWNER' } as never)
+
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'OWNER', owner)
+
+        expect(result.success).toBe(true)
+        expect(prisma.user.count).not.toHaveBeenCalled()
+      })
+
+      it('does not reject a role change on an inactive OWNER with no other OWNER', async () => {
+        givenTarget({ isActive: false }, 0)
+
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'STAFF', owner)
+
+        expect(result.success).toBe(true)
+        expect(prisma.user.update).toHaveBeenCalled()
+      })
+
+      it('does not apply to a non-OWNER target', async () => {
+        givenTarget({ id: 'staff-1', role: 'STAFF' }, 0)
+
+        const result = await userService.updateUserRole('tenant-1', 'staff-1', 'DOCTOR', owner)
+
+        expect(result.success).toBe(true)
+        expect(prisma.user.count).not.toHaveBeenCalled()
+      })
+
+      it('reports LAST_OWNER, not the plan limit, for a sole OWNER on a full plan picking ADMIN', async () => {
+        givenTarget({}, 0)
+        // Free plan allows 1 admin and the OWNER already fills it: the limit check would fail if reached.
+        vi.mocked(prisma.user.groupBy).mockResolvedValue([{ role: 'OWNER', _count: { id: 1 } }] as never)
+
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'ADMIN', owner)
+
+        expect(result).toEqual({ success: false, error: LAST_OWNER_ERROR, code: 'LAST_OWNER' })
+        expect(prisma.subscription.findUnique).not.toHaveBeenCalled()
+      })
+
+      it('still reports the hierarchy error before LAST_OWNER for an ADMIN actor', async () => {
+        givenTarget({}, 0)
+
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'STAFF', {
+          userId: 'admin-1',
+          role: 'ADMIN',
+        })
+
+        expect(result).toEqual({
+          success: false,
+          error: "Changing this user's role requires a higher role than theirs",
+        })
+      })
+    })
+
+    describe('updateUser', () => {
+      it('rejects deactivating the only active OWNER and stores no field of the request', async () => {
+        givenTarget({}, 0)
+
+        const result = await userService.updateUser(
+          'tenant-1',
+          'owner-1',
+          { isActive: false, firstName: 'Changed' },
+          owner
+        )
+
+        expect(result).toEqual({ ok: false, reason: 'LAST_OWNER' })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it('takes the tenant lock in a transaction when deactivating', async () => {
+        givenTarget({}, 1)
+
+        await userService.updateUser('tenant-1', 'owner-1', { isActive: false }, owner)
+
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+        expect(prisma.$queryRaw).toHaveBeenCalledTimes(1)
+      })
+
+      it('allows deactivating an OWNER when another active OWNER exists', async () => {
+        givenTarget({}, 1)
+
+        const result = await userService.updateUser('tenant-1', 'owner-1', { isActive: false }, owner)
+
+        expect(result.ok).toBe(true)
+        expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { isActive: false } }))
+      })
+
+      it('allows deactivating an already inactive OWNER', async () => {
+        givenTarget({ isActive: false }, 0)
+
+        const result = await userService.updateUser('tenant-1', 'owner-1', { isActive: false }, owner)
+
+        expect(result.ok).toBe(true)
+      })
+
+      it('skips the lock and the count when the request does not deactivate', async () => {
+        givenTarget({}, 0)
+
+        const result = await userService.updateUser('tenant-1', 'owner-1', { firstName: 'Renamed' }, owner)
+
+        expect(result.ok).toBe(true)
+        expect(prisma.$transaction).not.toHaveBeenCalled()
+        expect(prisma.user.count).not.toHaveBeenCalled()
+      })
+
+      it('does not block reactivating (isActive: true) the only OWNER', async () => {
+        givenTarget({}, 0)
+
+        const result = await userService.updateUser('tenant-1', 'owner-1', { isActive: true }, owner)
+
+        expect(result.ok).toBe(true)
+        expect(prisma.user.count).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('deleteUser', () => {
+      it('locks the tenant row before reading the target, inside a transaction', async () => {
+        const order: string[] = []
+        vi.mocked(prisma.$queryRaw).mockImplementation((async () => {
+          order.push('lock')
+          return []
+        }) as never)
+        vi.mocked(prisma.user.findFirst).mockImplementation((async () => {
+          order.push('read')
+          return { id: 'staff-1', role: 'STAFF' }
+        }) as never)
+        vi.mocked(prisma.user.update).mockResolvedValue({} as never)
+        vi.mocked(prisma.refreshToken.deleteMany).mockResolvedValue({ count: 0 })
+
+        const result = await userService.deleteUser('tenant-1', 'staff-1', {
+          loginUserId: 'owner-1',
+          actorUserId: 'owner-1',
+          role: 'OWNER',
+        })
+
+        expect(result.success).toBe(true)
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+        expect(order).toEqual(['lock', 'read'])
+      })
+
+      it('does not delete refresh tokens when the transaction rejects the delete', async () => {
+        vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'o-2', role: 'OWNER' } as never)
+
+        const result = await userService.deleteUser('tenant-1', 'o-2', {
+          loginUserId: 'owner-1',
+          actorUserId: 'owner-1',
+          role: 'OWNER',
+        })
+
+        expect(result.success).toBe(false)
+        expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled()
       })
     })
   })
