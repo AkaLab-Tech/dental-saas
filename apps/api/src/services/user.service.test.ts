@@ -468,6 +468,95 @@ describe('user.service', () => {
       expect(result.success).toBe(true)
     })
 
+    describe('plan limit (#783)', () => {
+      const owner = { userId: 'owner-1', role: 'OWNER' }
+      const FULL_ADMINS = [{ role: 'OWNER', _count: { id: 1 } }]
+
+      function given(target: { role: string; isActive?: boolean }, counts: unknown[]) {
+        vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'user-1', isActive: true, ...target } as never)
+        vi.mocked(prisma.user.count).mockResolvedValue(1)
+        vi.mocked(prisma.subscription.findUnique).mockResolvedValue(null)
+        vi.mocked(prisma.user.groupBy).mockResolvedValue(counts as never)
+        vi.mocked(prisma.user.update).mockResolvedValue({ id: 'user-1' } as never)
+      }
+
+      it('refuses STAFF to ADMIN on a full admin plan with PLAN_LIMIT_EXCEEDED, the count and the limit', async () => {
+        given({ role: 'STAFF' }, FULL_ADMINS)
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'ADMIN', owner)
+
+        expect(result).toEqual({
+          success: false,
+          error: 'Admin limit reached. Your plan allows 1 admin(s). Upgrade to add more.',
+          code: 'PLAN_LIMIT_EXCEEDED',
+          currentCount: 1,
+          limit: 1,
+        })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it('refuses STAFF to OWNER on a full admin plan', async () => {
+        given({ role: 'STAFF' }, FULL_ADMINS)
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'OWNER', owner)
+
+        expect(result.success).toBe(false)
+        expect(result.code).toBe('PLAN_LIMIT_EXCEEDED')
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it('refuses STAFF to DOCTOR on a full doctor plan with the doctor count and limit', async () => {
+        given({ role: 'STAFF' }, [{ role: 'DOCTOR', _count: { id: 3 } }])
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'DOCTOR', owner)
+
+        expect(result).toMatchObject({ success: false, code: 'PLAN_LIMIT_EXCEEDED', currentCount: 3, limit: 3 })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['ADMIN', 'OWNER'],
+        ['CLINIC_ADMIN', 'OWNER'],
+        ['CLINIC_ADMIN', 'ADMIN'],
+        ['ADMIN', 'CLINIC_ADMIN'],
+      ])('lets an active %s become %s on a full admin plan without consulting the limit', async (from, to) => {
+        given({ role: from }, [{ role: from, _count: { id: 1 } }])
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', to as never, owner)
+
+        expect(result.success).toBe(true)
+        expect(prisma.subscription.findUnique).not.toHaveBeenCalled()
+        expect(prisma.user.update).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: 'user-1' }, data: { role: to } })
+        )
+      })
+
+      it('does not exempt an INACTIVE admin-group target: promoting it is refused on a full plan', async () => {
+        given({ role: 'ADMIN', isActive: false }, FULL_ADMINS)
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'OWNER', owner)
+
+        expect(result).toMatchObject({ success: false, code: 'PLAN_LIMIT_EXCEEDED', currentCount: 1, limit: 1 })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it('does not exempt an active admin moving OUT of the group to a full DOCTOR limit', async () => {
+        given({ role: 'ADMIN' }, [{ role: 'DOCTOR', _count: { id: 3 } }])
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'DOCTOR', owner)
+
+        expect(result).toMatchObject({ success: false, code: 'PLAN_LIMIT_EXCEEDED', limit: 3 })
+      })
+
+      it('still allows STAFF to ADMIN when the plan has a free admin place', async () => {
+        given({ role: 'STAFF' }, [])
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'ADMIN', owner)
+
+        expect(result.success).toBe(true)
+      })
+    })
+
     describe('role hierarchy', () => {
       const HIERARCHY_ERROR = "Changing this user's role requires a higher role than theirs"
 
@@ -657,12 +746,15 @@ describe('user.service', () => {
         expect(prisma.user.count).not.toHaveBeenCalled()
       })
 
-      it('reports LAST_OWNER, not the plan limit, for a sole OWNER on a full plan picking ADMIN', async () => {
+      it('reports LAST_OWNER, not the plan limit, for a sole OWNER on a full doctor plan picking DOCTOR', async () => {
         givenTarget({}, 0)
-        // Free plan allows 1 admin and the OWNER already fills it: the limit check would fail if reached.
-        vi.mocked(prisma.user.groupBy).mockResolvedValue([{ role: 'OWNER', _count: { id: 1 } }] as never)
+        // Free plan allows 3 doctors and 3 exist: the limit check would refuse DOCTOR if it were reached.
+        vi.mocked(prisma.user.groupBy).mockResolvedValue([
+          { role: 'OWNER', _count: { id: 1 } },
+          { role: 'DOCTOR', _count: { id: 3 } },
+        ] as never)
 
-        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'ADMIN', owner)
+        const result = await userService.updateUserRole('tenant-1', 'owner-1', 'DOCTOR', owner)
 
         expect(result).toEqual({ success: false, error: LAST_OWNER_ERROR, code: 'LAST_OWNER' })
         expect(prisma.subscription.findUnique).not.toHaveBeenCalled()

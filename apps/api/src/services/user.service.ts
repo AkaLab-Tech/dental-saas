@@ -403,7 +403,14 @@ export async function updateUserRole(
   userId: string,
   newRole: UserRole,
   actor: UserUpdateActor
-): Promise<{ success: boolean; user?: SafeUser; error?: string; code?: 'LAST_OWNER' }> {
+): Promise<{
+  success: boolean
+  user?: SafeUser
+  error?: string
+  code?: 'LAST_OWNER' | 'PLAN_LIMIT_EXCEEDED'
+  currentCount?: number
+  limit?: number
+}> {
   return prisma.$transaction(async (tx) => {
     await lockTenantOwners(tx, tenantId)
 
@@ -436,11 +443,21 @@ export async function updateUserRole(
       return { success: false, error: LAST_OWNER_MESSAGE, code: 'LAST_OWNER' as const }
     }
 
-    // Check limits for the new role only if the role is actually changing
-    if (existing.role !== newRole) {
+    // OWNER, ADMIN and CLINIC_ADMIN share one limit, so an active user moving inside
+    // that group does not change the count and must not be refused for it.
+    const sharedLimitRoles: string[] = ['OWNER', 'ADMIN', 'CLINIC_ADMIN']
+    const staysInSharedGroup =
+      existing.isActive && sharedLimitRoles.includes(existing.role) && sharedLimitRoles.includes(newRole)
+    if (existing.role !== newRole && !staysInSharedGroup) {
       const limitCheck = await checkRoleLimitForNewUser(tenantId, newRole, tx)
       if (!limitCheck.allowed) {
-        return { success: false, error: limitCheck.message }
+        return {
+          success: false,
+          error: limitCheck.message,
+          code: 'PLAN_LIMIT_EXCEEDED' as const,
+          currentCount: limitCheck.currentCount,
+          limit: limitCheck.limit,
+        }
       }
     }
 

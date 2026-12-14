@@ -359,6 +359,17 @@ usersRouter.put('/:id/role', requireMinRole('ADMIN'), async (req, res, next) => 
           error: { message: result.error, code: 'LAST_OWNER' },
         })
       }
+      if (result.code === 'PLAN_LIMIT_EXCEEDED') {
+        return res.status(403).json({
+          success: false,
+          error: {
+            message: result.error,
+            code: 'PLAN_LIMIT_EXCEEDED',
+            currentCount: result.currentCount,
+            limit: result.limit,
+          },
+        })
+      }
       const statusCode = result.error === 'User not found' ? 404 : 403
       return res.status(statusCode).json({
         success: false,

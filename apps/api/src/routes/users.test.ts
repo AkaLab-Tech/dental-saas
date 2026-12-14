@@ -579,26 +579,26 @@ describe('keeping one active OWNER per tenant (#780)', () => {
     for (const id of planIds) await prisma.plan.delete({ where: { id } }).catch(() => {})
   })
 
-  type Spec = { role: 'OWNER' | 'ADMIN' | 'STAFF'; isActive?: boolean; pinHash?: string }
+  type Spec = { role: 'OWNER' | 'ADMIN' | 'CLINIC_ADMIN' | 'DOCTOR' | 'STAFF'; isActive?: boolean; pinHash?: string }
 
   /** A fresh tenant with one user per spec entry, keyed by the entry's name. */
   async function makeTenant<K extends string>(
     label: string,
     users: Record<K, Spec>,
-    opts: { maxAdmins?: number } = {}
+    opts: { maxAdmins?: number; maxDoctors?: number } = {}
   ) {
     const tenant = await prisma.tenant.create({
       data: { name: `Last owner ${label}`, slug: `last-owner-${label}-${run}` },
     })
     tenantIds.push(tenant.id)
-    if (opts.maxAdmins) {
+    if (opts.maxAdmins || opts.maxDoctors) {
       const plan = await prisma.plan.create({
         data: {
           name: `last-owner-${label}-${run}`,
           displayName: `Last owner ${label}`,
           price: 0,
-          maxAdmins: opts.maxAdmins,
-          maxDoctors: 3,
+          maxAdmins: opts.maxAdmins ?? 5,
+          maxDoctors: opts.maxDoctors ?? 3,
           maxPatients: 50,
         },
       })
@@ -696,11 +696,15 @@ describe('keeping one active OWNER per tenant (#780)', () => {
       expect((await stored(ids.owner)).role).toBe('OWNER')
     })
 
-    it('answers LAST_OWNER, not the plan-limit error, for a sole OWNER on a full plan picking ADMIN', async () => {
-      // No subscription: the free plan applies, one admin, already filled by the OWNER.
-      const { tenantId, ids } = await makeTenant('role-full-plan', { owner: { role: 'OWNER' } })
+    it('answers LAST_OWNER, not the plan-limit error, for a sole OWNER on a full doctor plan picking DOCTOR', async () => {
+      // One doctor place, already taken: DOCTOR would be refused by the limit if it were reached.
+      const { tenantId, ids } = await makeTenant(
+        'role-full-doctors',
+        { owner: { role: 'OWNER' }, doc: { role: 'DOCTOR' } },
+        { maxDoctors: 1 }
+      )
 
-      const res = await putRole(tenantId, ids.owner, ids.owner, 'ADMIN')
+      const res = await putRole(tenantId, ids.owner, ids.owner, 'DOCTOR')
 
       expectLastOwner(res)
       expect(res.body.error.message).not.toMatch(/limit/i)
@@ -776,6 +780,155 @@ describe('keeping one active OWNER per tenant (#780)', () => {
       const row = await prisma.user.findUniqueOrThrow({ where: { id: ids.other }, select: { role: true, pinHash: true } })
       expect(row.role).toBe('OWNER')
       expect(await verifyPassword('7482', row.pinHash!)).toBe(true)
+    })
+  })
+
+  // Task #783: OWNER, ADMIN and CLINIC_ADMIN share one limit. A refused role
+  // change answers 403 PLAN_LIMIT_EXCEEDED with the count and the limit, and the
+  // stored role does not change. An ACTIVE user moving inside that group does not
+  // change the count, so it is not refused.
+  describe('PUT /api/users/:id/role and the plan limit (#783)', () => {
+    function expectLimit(
+      res: { status: number; body: { success: boolean; error: { code: string; currentCount: number; limit: number } } },
+      currentCount: number,
+      limit: number
+    ) {
+      expect(res.status).toBe(403)
+      expect(res.body.success).toBe(false)
+      expect(res.body.error.code).toBe('PLAN_LIMIT_EXCEEDED')
+      expect(res.body.error.currentCount).toBe(currentCount)
+      expect(res.body.error.limit).toBe(limit)
+    }
+
+    it('refuses STAFF to ADMIN with every admin place used, naming the limit, and keeps STAFF', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-staff-admin',
+        { owner: { role: 'OWNER' }, admin: { role: 'ADMIN' }, staff: { role: 'STAFF' } },
+        { maxAdmins: 2 }
+      )
+
+      const res = await putRole(tenantId, ids.owner, ids.staff, 'ADMIN')
+
+      expectLimit(res, 2, 2)
+      expect((await stored(ids.staff)).role).toBe('STAFF')
+    })
+
+    it('refuses STAFF to OWNER with every admin place used', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-staff-owner',
+        { owner: { role: 'OWNER' }, admin: { role: 'ADMIN' }, staff: { role: 'STAFF' } },
+        { maxAdmins: 2 }
+      )
+
+      const res = await putRole(tenantId, ids.owner, ids.staff, 'OWNER')
+
+      expectLimit(res, 2, 2)
+      expect((await stored(ids.staff)).role).toBe('STAFF')
+    })
+
+    it('promotes an active ADMIN to OWNER with every admin place used', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-admin-owner',
+        { owner: { role: 'OWNER' }, admin: { role: 'ADMIN' } },
+        { maxAdmins: 2 }
+      )
+
+      const res = await putRole(tenantId, ids.owner, ids.admin, 'OWNER')
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.admin)).role).toBe('OWNER')
+    })
+
+    it('promotes an active CLINIC_ADMIN to OWNER with every admin place used', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-clinic-admin-owner',
+        { owner: { role: 'OWNER' }, ca: { role: 'CLINIC_ADMIN' } },
+        { maxAdmins: 2 }
+      )
+
+      const res = await putRole(tenantId, ids.owner, ids.ca, 'OWNER')
+
+      expect(res.status).toBe(200)
+      expect((await stored(ids.ca)).role).toBe('OWNER')
+    })
+
+    it('does not exempt an INACTIVE ADMIN: promoting it to OWNER is refused on a full plan', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-inactive-admin',
+        { owner: { role: 'OWNER' }, admin: { role: 'ADMIN' }, gone: { role: 'ADMIN', isActive: false } },
+        { maxAdmins: 2 }
+      )
+
+      const res = await putRole(tenantId, ids.owner, ids.gone, 'OWNER')
+
+      expectLimit(res, 2, 2)
+      expect((await stored(ids.gone)).role).toBe('ADMIN')
+    })
+
+    it('refuses STAFF to DOCTOR with every doctor place used, naming the doctor limit', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-staff-doctor',
+        { owner: { role: 'OWNER' }, doc: { role: 'DOCTOR' }, staff: { role: 'STAFF' } },
+        { maxDoctors: 1 }
+      )
+
+      const res = await putRole(tenantId, ids.owner, ids.staff, 'DOCTOR')
+
+      expectLimit(res, 1, 1)
+      expect(res.body.error).toMatchObject({ message: expect.stringContaining('Doctor limit reached') })
+      expect((await stored(ids.staff)).role).toBe('STAFF')
+    })
+
+    it('does not exempt an active ADMIN moving out of the group to a full DOCTOR limit', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-admin-doctor',
+        { owner: { role: 'OWNER' }, admin: { role: 'ADMIN' }, doc: { role: 'DOCTOR' } },
+        { maxDoctors: 1 }
+      )
+
+      const res = await putRole(tenantId, ids.owner, ids.admin, 'DOCTOR')
+
+      expectLimit(res, 1, 1)
+      expect((await stored(ids.admin)).role).toBe('ADMIN')
+    })
+
+    it('still lets an ADMIN actor, who may not promote to OWNER, get the hierarchy error before the limit', async () => {
+      const { tenantId, ids } = await makeTenant(
+        'limit-admin-actor',
+        { owner: { role: 'OWNER' }, admin: { role: 'ADMIN' }, staff: { role: 'STAFF' } },
+        { maxAdmins: 2 }
+      )
+
+      const res = await api()
+        .put(`/api/users/${ids.staff}/role`)
+        .set('Authorization', `Bearer ${generateToken(ids.admin, tenantId, 'ADMIN')}`)
+        .send({ role: 'OWNER' })
+
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).not.toBe('PLAN_LIMIT_EXCEEDED')
+      expect((await stored(ids.staff)).role).toBe('STAFF')
+    })
+  })
+
+  describe('POST /api/users never creates an OWNER (#783)', () => {
+    it('rejects role OWNER for a user and for a profile with 400 and creates nothing', async () => {
+      const { tenantId, ids } = await makeTenant('create-owner', { owner: { role: 'OWNER' } }, { maxAdmins: 5 })
+      const before = await prisma.user.count({ where: { tenantId } })
+      const auth = `Bearer ${generateToken(ids.owner, tenantId, 'OWNER')}`
+
+      const user = await api()
+        .post('/api/users')
+        .set('Authorization', auth)
+        .send({ email: `new-${run}@last-owner.test`, password: 'Password123!', firstName: 'N', lastName: 'N', role: 'OWNER' })
+      const profile = await api()
+        .post('/api/users')
+        .set('Authorization', auth)
+        .send({ profileOnly: true, firstName: 'N', lastName: 'N', role: 'OWNER' })
+
+      expect([user.status, profile.status]).toEqual([400, 400])
+      expect(user.body.error.code).toBe('INVALID_PAYLOAD')
+      expect(profile.body.error.code).toBe('INVALID_PAYLOAD')
+      expect(await prisma.user.count({ where: { tenantId } })).toBe(before)
     })
   })
 

@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   updateUser: vi.fn(),
   updateUserRole: vi.fn(),
   deleteUser: vi.fn(),
+  setUserPin: vi.fn(),
 }))
 vi.mock('@/lib/users-api', () => api)
 
@@ -477,5 +478,348 @@ describe('UsersPage — create', () => {
 
     expect(await screen.findByText('Límite de doctores alcanzado')).toBeInTheDocument()
     expect(fields(form).firstName).toHaveValue('Nora')
+  })
+})
+
+// Task #783: an OWNER can give the OWNER role from the row menu (with a
+// confirmation), reset a lower-ranked person's PIN, and the page names the plan
+// limit when the API refuses a role change or a creation because of it.
+describe('UsersPage — assign OWNER (#783)', () => {
+  const owner = makeUser({ id: 'u-owner', firstName: 'Olga', lastName: 'Owner', role: 'OWNER', email: 'olga@clinic.test' })
+  const otherOwner = makeUser({ id: 'u-owner2', firstName: 'Omar', lastName: 'Owner', role: 'OWNER', email: 'omar@clinic.test' })
+  const otherAdmin = makeUser({ id: 'u-admin2', firstName: 'Adan', lastName: 'Otro', role: 'ADMIN', email: 'adan@clinic.test' })
+  const doctor = makeUser({ id: 'u-doc', firstName: 'Diego', lastName: 'Doctor', role: 'DOCTOR', email: 'diego@clinic.test' })
+
+  const OWNER_OPTION = 'Cambiar rol: Owner'
+
+  beforeEach(() => {
+    api.listUsers.mockResolvedValue([me, owner, otherOwner, otherAdmin, doctor, staff])
+  })
+
+  async function renderAsOwner() {
+    signInAs(UserRole.OWNER, 'u-owner')
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+  }
+
+  it('OWNER sees the Owner option on non-OWNER rows and not on an OWNER row', async () => {
+    await renderAsOwner()
+
+    openMenu(/Sara Staff/)
+    expect(screen.getByRole('button', { name: OWNER_OPTION })).toBeInTheDocument()
+    fireEvent.click(within(rowFor(/Sara Staff/)).getAllByRole('button')[0])
+
+    openMenu(/Adan Otro/)
+    expect(screen.getByRole('button', { name: OWNER_OPTION })).toBeInTheDocument()
+    fireEvent.click(within(rowFor(/Adan Otro/)).getAllByRole('button')[0])
+
+    openMenu(/Omar Owner/)
+    expect(screen.queryByRole('button', { name: OWNER_OPTION })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cambiar rol: Admin' })).toBeInTheDocument()
+  })
+
+  it('OWNER acting through a PIN profile on another login still sees it', async () => {
+    signInAs(UserRole.ADMIN, 'u-me')
+    useLockStore.setState({
+      activeUser: { id: 'u-owner', firstName: 'Olga', lastName: 'Owner', role: 'OWNER', hasPinSet: true } as never,
+    })
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+
+    openMenu(/Sara Staff/)
+    expect(screen.getByRole('button', { name: OWNER_OPTION })).toBeInTheDocument()
+  })
+
+  it('ADMIN never sees it, on any row', async () => {
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+
+    openMenu(/Sara Staff/)
+    expect(screen.queryByRole('button', { name: OWNER_OPTION })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cambiar rol: Doctor' })).toBeInTheDocument()
+  })
+
+  it('ADMIN PIN profile on an OWNER login never sees it', async () => {
+    signInAs(UserRole.OWNER, 'u-owner')
+    useLockStore.setState({
+      activeUser: { id: 'u-me', firstName: 'Ada', lastName: 'Admin', role: 'ADMIN', hasPinSet: true } as never,
+    })
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+
+    openMenu(/Sara Staff/)
+    expect(screen.queryByRole('button', { name: OWNER_OPTION })).not.toBeInTheDocument()
+  })
+
+  it('choosing it opens a confirmation naming the person and sends nothing yet', async () => {
+    await renderAsOwner()
+
+    openMenu(/Sara Staff/)
+    fireEvent.click(screen.getByRole('button', { name: OWNER_OPTION }))
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('Dar el rol Owner')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Sara Staff tendrá acceso completo a la clínica/)).toBeInTheDocument()
+    expect(api.updateUserRole).not.toHaveBeenCalled()
+  })
+
+  it('cancelling the confirmation sends nothing and closes it', async () => {
+    await renderAsOwner()
+
+    openMenu(/Sara Staff/)
+    fireEvent.click(screen.getByRole('button', { name: OWNER_OPTION }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancelar' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(api.updateUserRole).not.toHaveBeenCalled()
+  })
+
+  it('confirming sends OWNER for that person and refreshes the list and the lock profiles', async () => {
+    api.updateUserRole.mockResolvedValue(undefined)
+    await renderAsOwner()
+
+    api.listUsers.mockResolvedValue([me, owner, otherOwner, otherAdmin, doctor, { ...staff, role: 'OWNER' }])
+    openMenu(/Sara Staff/)
+    fireEvent.click(screen.getByRole('button', { name: OWNER_OPTION }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Dar rol Owner' }))
+
+    await waitFor(() => expect(api.updateUserRole).toHaveBeenCalledTimes(1))
+    expect(api.updateUserRole).toHaveBeenCalledWith('u-staff', 'OWNER')
+    await waitFor(() => expect(within(rowFor(/Sara Staff/)).getByText('Owner')).toBeInTheDocument())
+    expect(fetchProfiles).toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('a failed promotion closes the dialog and shows the error', async () => {
+    api.updateUserRole.mockRejectedValue(new Error('500'))
+    await renderAsOwner()
+
+    openMenu(/Sara Staff/)
+    fireEvent.click(screen.getByRole('button', { name: OWNER_OPTION }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Dar rol Owner' }))
+
+    expect(await screen.findByText('Error al actualizar usuario')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByText('Rol actualizado')).not.toBeInTheDocument()
+  })
+
+  it('other role changes by an OWNER still apply on one click, without a dialog', async () => {
+    api.updateUserRole.mockResolvedValue(undefined)
+    await renderAsOwner()
+
+    openMenu(/Sara Staff/)
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar rol: Doctor' }))
+
+    await waitFor(() => expect(api.updateUserRole).toHaveBeenCalledWith('u-staff', 'DOCTOR'))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('the create form still offers exactly the four roles for an OWNER', async () => {
+    await renderAsOwner()
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo Usuario' }))
+
+    const options = within(screen.getByLabelText('Rol'))
+      .getAllByRole('option')
+      .map((o) => (o as HTMLOptionElement).value)
+    expect(options).toEqual(['ADMIN', 'CLINIC_ADMIN', 'DOCTOR', 'STAFF'])
+  })
+})
+
+describe('UsersPage — plan limit messages (#783)', () => {
+  function limitError(limit: number) {
+    return new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+      data: { success: false, error: { message: 'server text', code: 'PLAN_LIMIT_EXCEEDED', currentCount: limit, limit } },
+      status: 403,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    } as never)
+  }
+
+  async function openStaffMenu() {
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+    openMenu(/Sara Staff/)
+  }
+
+  async function submitCreate(role: string) {
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo Usuario' }))
+    const form = screen.getByLabelText('Rol').closest('form')!
+    fireEvent.change(within(form).getByLabelText('Nombre'), { target: { value: 'Nora' } })
+    fireEvent.change(within(form).getByLabelText('Apellido'), { target: { value: 'Nueva' } })
+    fireEvent.change(within(form).getByLabelText('Rol'), { target: { value: role } })
+    fireEvent.submit(form)
+    return form
+  }
+
+  it('shows the admin message with the limit when an admin-group role change is refused', async () => {
+    api.updateUserRole.mockRejectedValue(limitError(2))
+    await openStaffMenu()
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar rol: Admin' }))
+
+    expect(
+      await screen.findByText(
+        'No quedan lugares en tu plan: el máximo es 2 entre Owner, Admin y Clinic Admin. Para liberar un lugar, cambia el rol de uno de ellos a Staff.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Error al actualizar usuario')).not.toBeInTheDocument()
+  })
+
+  it('shows the doctor message with the limit when a change to DOCTOR is refused', async () => {
+    api.updateUserRole.mockRejectedValue(limitError(5))
+    await openStaffMenu()
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar rol: Doctor' }))
+
+    expect(
+      await screen.findByText(
+        'Tu plan actual permite hasta 5 doctores. Para agregar más doctores, actualiza tu plan a uno superior.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the generic message for a role change that fails without a plan-limit code', async () => {
+    api.updateUserRole.mockRejectedValue(new Error('boom'))
+    await openStaffMenu()
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar rol: Admin' }))
+
+    expect(await screen.findByText('Error al actualizar usuario')).toBeInTheDocument()
+  })
+
+  it('shows the admin limit message in the create form and keeps the input', async () => {
+    api.createUser.mockRejectedValue(limitError(2))
+    const form = await submitCreate('ADMIN')
+
+    expect(await screen.findByText(/No quedan lugares en tu plan: el máximo es 2/)).toBeInTheDocument()
+    expect(within(form).getByLabelText('Nombre')).toHaveValue('Nora')
+  })
+
+  it('shows the doctor limit message in the create form for a DOCTOR', async () => {
+    api.createUser.mockRejectedValue(limitError(5))
+    await submitCreate('DOCTOR')
+
+    expect(await screen.findByText(/Tu plan actual permite hasta 5 doctores/)).toBeInTheDocument()
+  })
+
+  it('the Admins figure sums OWNER, ADMIN and CLINIC_ADMIN', async () => {
+    api.getUserStats.mockResolvedValue({
+      counts: { OWNER: 1, ADMIN: 1, CLINIC_ADMIN: 1, DOCTOR: 1 },
+      limits: { maxAdmins: 4, maxDoctors: 5 },
+    })
+    render(<UsersPage />)
+    expect(await screen.findByText(/Admins?:\s*3\/4/i)).toBeInTheDocument()
+  })
+})
+
+describe('UsersPage — PIN reset (#783)', () => {
+  const owner = makeUser({ id: 'u-owner', firstName: 'Olga', lastName: 'Owner', role: 'OWNER', email: 'olga@clinic.test', hasPinSet: true })
+  const doctorPin = makeUser({ id: 'u-doc', firstName: 'Diego', lastName: 'Doctor', role: 'DOCTOR', email: 'diego@clinic.test', hasPinSet: true })
+  const clinicAdminPin = makeUser({ id: 'u-ca', firstName: 'Clara', lastName: 'Clinica', role: 'CLINIC_ADMIN', email: 'clara@clinic.test', hasPinSet: true })
+  const adminPin = makeUser({ id: 'u-admin2', firstName: 'Adan', lastName: 'Otro', role: 'ADMIN', email: 'adan@clinic.test', hasPinSet: true })
+
+  const PIN_BUTTON = 'Cambiar PIN'
+  const PIN_LABEL = 'Nuevo PIN (4 dígitos)'
+
+  beforeEach(() => {
+    api.listUsers.mockResolvedValue([me, owner, adminPin, clinicAdminPin, doctorPin, staff, profile])
+  })
+
+  async function openPinDialog() {
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+    openMenu(/Sara Staff/)
+    fireEvent.click(screen.getByRole('button', { name: PIN_BUTTON }))
+    return screen.findByRole('dialog')
+  }
+
+  it('ADMIN gets it on lower-role rows that have a PIN, and has no menu on same or higher roles', async () => {
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+
+    for (const name of [/Clara Clinica/, /Diego Doctor/, /Sara Staff/]) {
+      openMenu(name)
+      expect(screen.getByRole('button', { name: PIN_BUTTON })).toBeInTheDocument()
+      fireEvent.click(within(rowFor(name)).getAllByRole('button')[0])
+    }
+    expect(within(rowFor(/Adan Otro/)).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(rowFor(/Olga Owner/)).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('is not offered for a person without a PIN', async () => {
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Pedro Perfil/ })
+
+    openMenu(/Pedro Perfil/)
+    expect(screen.getByRole('button', { name: 'Cambiar rol: Admin' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: PIN_BUTTON })).not.toBeInTheDocument()
+  })
+
+  it('OWNER gets it on an ADMIN row with a PIN', async () => {
+    signInAs(UserRole.OWNER, 'u-owner')
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+
+    openMenu(/Adan Otro/)
+    expect(screen.getByRole('button', { name: PIN_BUTTON })).toBeInTheDocument()
+  })
+
+  it('does not offer it on an OWNER row, even to an OWNER', async () => {
+    signInAs(UserRole.OWNER, 'u-me')
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Olga Owner/ })
+
+    openMenu(/Olga Owner/)
+    expect(screen.getByRole('button', { name: 'Cambiar rol: Admin' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: PIN_BUTTON })).not.toBeInTheDocument()
+  })
+
+  it('rejects anything but four digits without calling the API', async () => {
+    const dialog = await openPinDialog()
+    const input = within(dialog).getByLabelText(PIN_LABEL)
+
+    fireEvent.change(input, { target: { value: '12' } })
+    fireEvent.submit(input.closest('form')!)
+
+    expect(await within(dialog).findByText('El PIN debe tener 4 dígitos')).toBeInTheDocument()
+    expect(api.setUserPin).not.toHaveBeenCalled()
+  })
+
+  it('strips non-digits as typed', async () => {
+    const dialog = await openPinDialog()
+    const input = within(dialog).getByLabelText(PIN_LABEL)
+
+    fireEvent.change(input, { target: { value: '1a2b' } })
+    expect(input).toHaveValue('12')
+  })
+
+  it('a failed save shows an error and keeps the dialog open', async () => {
+    api.setUserPin.mockRejectedValue(new Error('403'))
+    const dialog = await openPinDialog()
+    const input = within(dialog).getByLabelText(PIN_LABEL)
+
+    fireEvent.change(input, { target: { value: '4821' } })
+    fireEvent.submit(input.closest('form')!)
+
+    expect(await within(dialog).findByText('No se pudo guardar. Intenta de nuevo.')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(api.setUserPin).toHaveBeenCalledWith('u-staff', '4821')
+    expect(screen.queryByText('PIN actualizado')).not.toBeInTheDocument()
+  })
+
+  it('a successful save closes the dialog, says so, and refreshes the list and the lock profiles', async () => {
+    api.setUserPin.mockResolvedValue(undefined)
+    const dialog = await openPinDialog()
+    const listCalls = api.listUsers.mock.calls.length
+    const input = within(dialog).getByLabelText(PIN_LABEL)
+
+    fireEvent.change(input, { target: { value: '4821' } })
+    fireEvent.submit(input.closest('form')!)
+
+    await waitFor(() => expect(api.setUserPin).toHaveBeenCalledWith('u-staff', '4821'))
+    expect(await screen.findByText('PIN actualizado')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(api.listUsers.mock.calls.length).toBeGreaterThan(listCalls))
+    expect(fetchProfiles).toHaveBeenCalled()
   })
 })
