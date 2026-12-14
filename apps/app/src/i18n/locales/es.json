@@ -1319,6 +1319,7 @@
     "createSuccess": "Usuario creado exitosamente",
     "createError": "Error al crear usuario",
     "updateError": "Error al actualizar usuario",
+    "lastOwnerError": "Debe quedar al menos un usuario activo con el rol Owner.",
     "deleteSuccess": "Usuario eliminado exitosamente",
     "deleteError": "Error al eliminar usuario",
     "deactivated": "Usuario desactivado",

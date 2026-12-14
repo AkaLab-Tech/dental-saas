@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { prisma, UserRole } from '@dental/database'
+import { prisma, type Prisma, UserRole } from '@dental/database'
 import { hashPassword, verifyPassword, hashToken } from './auth.service.js'
 import { logger } from '../utils/logger.js'
 import { ROLE_HIERARCHY } from '../middleware/auth.js'
@@ -48,8 +48,11 @@ function toSafeUser(user: { pinHash: string | null; [key: string]: unknown }): S
 /**
  * Get plan limits for a tenant
  */
-export async function getTenantPlanLimits(tenantId: string) {
-  const subscription = await prisma.subscription.findUnique({
+export async function getTenantPlanLimits(
+  tenantId: string,
+  client: Prisma.TransactionClient | typeof prisma = prisma
+) {
+  const subscription = await client.subscription.findUnique({
     where: { tenantId },
     include: { plan: true },
   })
@@ -73,8 +76,11 @@ export async function getTenantPlanLimits(tenantId: string) {
 /**
  * Count users by role for a tenant
  */
-export async function countUsersByRole(tenantId: string) {
-  const counts = await prisma.user.groupBy({
+export async function countUsersByRole(
+  tenantId: string,
+  client: Prisma.TransactionClient | typeof prisma = prisma
+) {
+  const counts = await client.user.groupBy({
     by: ['role'],
     where: { tenantId, isActive: true },
     _count: { id: true },
@@ -100,10 +106,11 @@ export async function countUsersByRole(tenantId: string) {
  */
 export async function checkRoleLimitForNewUser(
   tenantId: string,
-  role: UserRole
+  role: UserRole,
+  client: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<{ allowed: boolean; message?: string; currentCount?: number; limit?: number }> {
-  const limits = await getTenantPlanLimits(tenantId)
-  const counts = await countUsersByRole(tenantId)
+  const limits = await getTenantPlanLimits(tenantId, client)
+  const counts = await countUsersByRole(tenantId, client)
 
   // Check based on role
   if (role === 'ADMIN' || role === 'OWNER' || role === 'CLINIC_ADMIN') {
@@ -270,9 +277,33 @@ function outranks(actorRole: string, targetRole: string): boolean {
   return actorRank > targetRank
 }
 
+/**
+ * Serialise every change that can alter a tenant's set of active OWNERs. The
+ * weaker FOR NO KEY UPDATE still excludes a second holder but, unlike FOR
+ * UPDATE, does not block inserts that reference the tenant row.
+ */
+async function lockTenantOwners(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`
+}
+
+/** True when the target is an active OWNER and no other user in the tenant is one. */
+async function isLastActiveOwner(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  target: { id: string; role: UserRole; isActive: boolean }
+): Promise<boolean> {
+  if (target.role !== 'OWNER' || !target.isActive) return false
+  const others = await tx.user.count({
+    where: { tenantId, role: 'OWNER', isActive: true, id: { not: target.id } },
+  })
+  return others === 0
+}
+
+export const LAST_OWNER_MESSAGE = 'The clinic must keep at least one active owner'
+
 export type UpdateUserResult =
   | { ok: true; user: SafeUser }
-  | { ok: false; reason: 'NOT_FOUND' | 'FORBIDDEN' }
+  | { ok: false; reason: 'NOT_FOUND' | 'FORBIDDEN' | 'LAST_OWNER' }
 
 /**
  * Update a user.
@@ -286,6 +317,9 @@ export type UpdateUserResult =
  * active the route passes the profile's user id and role. Comparing against the
  * login's id instead would let a profile act on the login's account as if it
  * were itself.
+ *
+ * Deactivating the tenant's only active OWNER is refused with LAST_OWNER and
+ * nothing is written, whatever else the request carries.
  */
 export async function updateUser(
   tenantId: string,
@@ -300,10 +334,33 @@ export async function updateUser(
   },
   actor: UserUpdateActor
 ): Promise<UpdateUserResult> {
+  if (data.isActive === false) {
+    return prisma.$transaction(async (tx) => {
+      await lockTenantOwners(tx, tenantId)
+      return applyUserUpdate(tx, tenantId, userId, data, actor)
+    })
+  }
+  return applyUserUpdate(prisma, tenantId, userId, data, actor)
+}
+
+async function applyUserUpdate(
+  client: Prisma.TransactionClient | typeof prisma,
+  tenantId: string,
+  userId: string,
+  data: {
+    email?: string
+    firstName?: string
+    lastName?: string
+    phone?: string
+    avatar?: string
+    isActive?: boolean
+  },
+  actor: UserUpdateActor
+): Promise<UpdateUserResult> {
   // Verify user belongs to tenant
-  const existing = await prisma.user.findFirst({
+  const existing = await client.user.findFirst({
     where: { id: userId, tenantId },
-    select: { id: true, role: true },
+    select: { id: true, role: true, isActive: true },
   })
 
   if (!existing) {
@@ -317,7 +374,11 @@ export async function updateUser(
     }
   }
 
-  const user = await prisma.user.update({
+  if (data.isActive === false && (await isLastActiveOwner(client as Prisma.TransactionClient, tenantId, existing))) {
+    return { ok: false, reason: 'LAST_OWNER' }
+  }
+
+  const user = await client.user.update({
     where: { id: userId },
     data,
     select: USER_SELECT,
@@ -342,48 +403,57 @@ export async function updateUserRole(
   userId: string,
   newRole: UserRole,
   actor: UserUpdateActor
-): Promise<{ success: boolean; user?: SafeUser; error?: string }> {
-  // Verify user belongs to tenant
-  const existing = await prisma.user.findFirst({
-    where: { id: userId, tenantId },
-    select: { id: true, role: true },
-  })
+): Promise<{ success: boolean; user?: SafeUser; error?: string; code?: 'LAST_OWNER' }> {
+  return prisma.$transaction(async (tx) => {
+    await lockTenantOwners(tx, tenantId)
 
-  if (!existing) {
-    return { success: false, error: 'User not found' }
-  }
+    // Verify user belongs to tenant
+    const existing = await tx.user.findFirst({
+      where: { id: userId, tenantId },
+      select: { id: true, role: true, isActive: true },
+    })
 
-  // Prevent non-owners from changing roles to OWNER
-  if (newRole === 'OWNER' && actor.role !== 'OWNER') {
-    return { success: false, error: 'Only owners can promote users to owner' }
-  }
-
-  if (actor.role !== 'OWNER' && (existing.id === actor.userId || !outranks(actor.role, existing.role))) {
-    return { success: false, error: "Changing this user's role requires a higher role than theirs" }
-  }
-
-  // Prevent changing to SUPER_ADMIN
-  if (newRole === 'SUPER_ADMIN') {
-    return { success: false, error: 'Cannot set role to SUPER_ADMIN' }
-  }
-
-  // Check limits for the new role only if the role is actually changing
-  if (existing.role !== newRole) {
-    const limitCheck = await checkRoleLimitForNewUser(tenantId, newRole)
-    if (!limitCheck.allowed) {
-      return { success: false, error: limitCheck.message }
+    if (!existing) {
+      return { success: false, error: 'User not found' }
     }
-  }
 
-  const user = await prisma.user.update({
-    where: { id: userId },
-    data: { role: newRole },
-    select: USER_SELECT,
+    // Prevent non-owners from changing roles to OWNER
+    if (newRole === 'OWNER' && actor.role !== 'OWNER') {
+      return { success: false, error: 'Only owners can promote users to owner' }
+    }
+
+    if (actor.role !== 'OWNER' && (existing.id === actor.userId || !outranks(actor.role, existing.role))) {
+      return { success: false, error: "Changing this user's role requires a higher role than theirs" }
+    }
+
+    // Prevent changing to SUPER_ADMIN
+    if (newRole === 'SUPER_ADMIN') {
+      return { success: false, error: 'Cannot set role to SUPER_ADMIN' }
+    }
+
+    // Before the plan-limit check, so a sole OWNER on a full plan sees the real reason
+    if (newRole !== 'OWNER' && (await isLastActiveOwner(tx, tenantId, existing))) {
+      return { success: false, error: LAST_OWNER_MESSAGE, code: 'LAST_OWNER' as const }
+    }
+
+    // Check limits for the new role only if the role is actually changing
+    if (existing.role !== newRole) {
+      const limitCheck = await checkRoleLimitForNewUser(tenantId, newRole, tx)
+      if (!limitCheck.allowed) {
+        return { success: false, error: limitCheck.message }
+      }
+    }
+
+    const user = await tx.user.update({
+      where: { id: userId },
+      data: { role: newRole },
+      select: USER_SELECT,
+    })
+
+    logger.info({ userId, tenantId, oldRole: existing.role, newRole }, 'User role updated')
+
+    return { success: true, user: toSafeUser(user) }
   })
-
-  logger.info({ userId, tenantId, oldRole: existing.role, newRole }, 'User role updated')
-
-  return { success: true, user: toSafeUser(user) }
 }
 
 /** Who is deleting: both identities in play when a PIN profile is active. */
@@ -413,34 +483,42 @@ export async function deleteUser(
   userId: string,
   actor: UserDeleteActor
 ): Promise<{ success: boolean; error?: string }> {
-  // Verify user belongs to tenant
-  const existing = await prisma.user.findFirst({
-    where: { id: userId, tenantId },
-    select: { id: true, role: true },
+  const result = await prisma.$transaction(async (tx) => {
+    await lockTenantOwners(tx, tenantId)
+
+    // Verify user belongs to tenant
+    const existing = await tx.user.findFirst({
+      where: { id: userId, tenantId },
+      select: { id: true, role: true },
+    })
+
+    if (!existing) {
+      return { success: false, error: 'User not found' }
+    }
+
+    // Prevent self-deletion
+    if (userId === actor.loginUserId || userId === actor.actorUserId) {
+      return { success: false, error: 'Cannot delete your own account' }
+    }
+
+    // Prevent deleting owners (must transfer ownership first)
+    if (existing.role === 'OWNER') {
+      return { success: false, error: 'Cannot delete an owner. Transfer ownership first.' }
+    }
+
+    if (!outranks(actor.role, existing.role)) {
+      return { success: false, error: 'Deleting this user requires a higher role than theirs' }
+    }
+
+    await tx.user.update({
+      where: { id: userId },
+      data: { isActive: false },
+    })
+
+    return { success: true }
   })
 
-  if (!existing) {
-    return { success: false, error: 'User not found' }
-  }
-
-  // Prevent self-deletion
-  if (userId === actor.loginUserId || userId === actor.actorUserId) {
-    return { success: false, error: 'Cannot delete your own account' }
-  }
-
-  // Prevent deleting owners (must transfer ownership first)
-  if (existing.role === 'OWNER') {
-    return { success: false, error: 'Cannot delete an owner. Transfer ownership first.' }
-  }
-
-  if (!outranks(actor.role, existing.role)) {
-    return { success: false, error: 'Deleting this user requires a higher role than theirs' }
-  }
-
-  await prisma.user.update({
-    where: { id: userId },
-    data: { isActive: false },
-  })
+  if (!result.success) return result
 
   // Invalidate all refresh tokens for the deleted user
   await prisma.refreshToken.deleteMany({

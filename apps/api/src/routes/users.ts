@@ -9,6 +9,7 @@ import {
   createProfile,
   updateUser,
   updateUserRole,
+  LAST_OWNER_MESSAGE,
   deleteUser,
   setUserPin,
   checkRoleLimitForNewUser,
@@ -257,7 +258,8 @@ usersRouter.post('/', requireMinRole('ADMIN'), async (req, res, next) => {
 
 /**
  * PUT /api/users/:id
- * Update a user (ADMIN+ required)
+ * Update a user (ADMIN+ required). Deactivating the only active OWNER is
+ * refused with 409 LAST_OWNER.
  */
 usersRouter.put('/:id', requireMinRole('ADMIN'), async (req, res, next) => {
   try {
@@ -306,6 +308,12 @@ usersRouter.put('/:id', requireMinRole('ADMIN'), async (req, res, next) => {
           },
         })
       }
+      if (result.reason === 'LAST_OWNER') {
+        return res.status(409).json({
+          success: false,
+          error: { message: LAST_OWNER_MESSAGE, code: 'LAST_OWNER' },
+        })
+      }
       return res.status(404).json({
         success: false,
         error: { message: 'User not found', code: 'NOT_FOUND' },
@@ -326,6 +334,7 @@ usersRouter.put('/:id', requireMinRole('ADMIN'), async (req, res, next) => {
  * Update a user's role. ADMIN+ only. An OWNER may change anyone, themselves
  * included; any other actor may only change users of a strictly lower role
  * and never their own. The actor is the active PIN profile when there is one.
+ * Lowering the tenant's only active OWNER is refused with 409 LAST_OWNER.
  */
 usersRouter.put('/:id/role', requireMinRole('ADMIN'), async (req, res, next) => {
   try {
@@ -344,6 +353,12 @@ usersRouter.put('/:id/role', requireMinRole('ADMIN'), async (req, res, next) => 
     const result = await updateUserRole(tenantId, id, parse.data.role as UserRole, actor)
 
     if (!result.success) {
+      if (result.code === 'LAST_OWNER') {
+        return res.status(409).json({
+          success: false,
+          error: { message: result.error, code: 'LAST_OWNER' },
+        })
+      }
       const statusCode = result.error === 'User not found' ? 404 : 403
       return res.status(statusCode).json({
         success: false,

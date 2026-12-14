@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AxiosError } from 'axios'
 import { Plus, AlertCircle, Users, Loader2, X, MoreVertical, Shield } from 'lucide-react'
 import { Permission } from '@dental/shared'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -157,14 +158,19 @@ export function UsersPage() {
     }
   }
 
+  const updateErrorMessage = (err: unknown) =>
+    err instanceof AxiosError && err.response?.data?.error?.code === 'LAST_OWNER'
+      ? t('users.lastOwnerError')
+      : t('users.updateError')
+
   const handleToggleActive = async (user: UserProfile) => {
     try {
       await updateUser(user.id, { isActive: !user.isActive })
       setSuccessMessage(user.isActive ? t('users.deactivated') : t('users.reactivated'))
       await fetchData()
       fetchProfiles()
-    } catch {
-      setError(t('users.updateError'))
+    } catch (err) {
+      setError(updateErrorMessage(err))
     }
   }
 
@@ -174,8 +180,8 @@ export function UsersPage() {
       setSuccessMessage(t('users.roleUpdated'))
       await fetchData()
       fetchProfiles()
-    } catch {
-      setError(t('users.updateError'))
+    } catch (err) {
+      setError(updateErrorMessage(err))
     }
   }
 

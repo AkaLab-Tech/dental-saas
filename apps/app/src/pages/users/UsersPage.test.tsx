@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react'
 import i18n from 'i18next'
+import { AxiosError, AxiosHeaders } from 'axios'
 import { UserRole } from '@dental/shared'
 import '@/i18n'
 import { useAuthStore, type User } from '@/stores/auth.store'
@@ -314,6 +315,67 @@ describe('UsersPage — activate / deactivate', () => {
 
     await waitFor(() => expect(api.updateUser).toHaveBeenCalledWith('u-staff', { isActive: false }))
     expect(await screen.findByText('Usuario desactivado')).toBeInTheDocument()
+  })
+})
+
+// Task #780: the API refuses to lower or deactivate the tenant's only active
+// OWNER with 409 LAST_OWNER. The page must say that, not the generic failure,
+// and only for that code: a bare Error and any other API code keep the
+// generic message.
+describe('UsersPage — LAST_OWNER (#780)', () => {
+  const LAST_OWNER_TEXT = 'Debe quedar al menos un usuario activo con el rol Owner.'
+  const GENERIC_TEXT = 'Error al actualizar usuario'
+
+  function apiError(status: number, code: string) {
+    return new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+      data: { success: false, error: { message: 'server text', code } },
+      status,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    } as never)
+  }
+
+  async function openStaffMenu() {
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+    openMenu(/Sara Staff/)
+  }
+
+  it('shows the specific message when a role change is refused with LAST_OWNER', async () => {
+    api.updateUserRole.mockRejectedValue(apiError(409, 'LAST_OWNER'))
+    await openStaffMenu()
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar rol: Admin' }))
+
+    expect(await screen.findByText(LAST_OWNER_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(GENERIC_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('shows the specific message when a deactivation is refused with LAST_OWNER', async () => {
+    api.updateUser.mockRejectedValue(apiError(409, 'LAST_OWNER'))
+    await openStaffMenu()
+    fireEvent.click(screen.getByRole('button', { name: 'Desactivar' }))
+
+    expect(await screen.findByText(LAST_OWNER_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(GENERIC_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('shows the generic message for a role change refused with another API code', async () => {
+    api.updateUserRole.mockRejectedValue(apiError(403, 'FORBIDDEN'))
+    await openStaffMenu()
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar rol: Admin' }))
+
+    expect(await screen.findByText(GENERIC_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(LAST_OWNER_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('shows the generic message for a deactivation that fails without an API body', async () => {
+    api.updateUser.mockRejectedValue(new Error('Network Error'))
+    await openStaffMenu()
+    fireEvent.click(screen.getByRole('button', { name: 'Desactivar' }))
+
+    expect(await screen.findByText(GENERIC_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(LAST_OWNER_TEXT)).not.toBeInTheDocument()
   })
 })
 
