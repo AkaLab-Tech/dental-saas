@@ -454,16 +454,29 @@ export async function getUserCount(tenantId: string): Promise<number> {
 }
 
 /**
- * Set or update a user's 4-digit PIN
+ * Set or reset another user's 4-digit PIN. The actor's role must rank strictly
+ * above the target's (same rule as updateUser/deleteUser); an unrecognised actor
+ * role ranks lowest. Nothing is written when the check fails.
  */
-export async function setUserPin(tenantId: string, userId: string, pin: string): Promise<void> {
+export async function setUserPin(
+  tenantId: string,
+  userId: string,
+  pin: string,
+  actorRole: string
+): Promise<{ ok: true } | { ok: false; reason: 'NOT_FOUND' | 'FORBIDDEN' }> {
   const existing = await prisma.user.findFirst({
     where: { id: userId, tenantId },
-    select: { id: true },
+    select: { id: true, role: true },
   })
 
   if (!existing) {
-    throw new Error('User not found')
+    return { ok: false, reason: 'NOT_FOUND' }
+  }
+
+  const actorRank = ROLE_HIERARCHY[actorRole as keyof typeof ROLE_HIERARCHY] ?? 0
+  const targetRank = ROLE_HIERARCHY[existing.role as keyof typeof ROLE_HIERARCHY] ?? 0
+  if (actorRank <= targetRank) {
+    return { ok: false, reason: 'FORBIDDEN' }
   }
 
   const pinHash = await hashPassword(pin)
@@ -473,6 +486,7 @@ export async function setUserPin(tenantId: string, userId: string, pin: string):
   })
 
   logger.info({ userId, tenantId }, 'User PIN set')
+  return { ok: true }
 }
 
 export type OwnPinProof = { currentPin?: string; currentPassword?: string }

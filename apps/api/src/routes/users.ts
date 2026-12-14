@@ -394,7 +394,8 @@ usersRouter.delete('/:id', requireMinRole('ADMIN'), async (req, res, next) => {
 
 /**
  * PUT /api/users/:id/pin
- * Set or reset another user's 4-digit PIN (ADMIN+ required; self-service uses PUT /api/me/pin)
+ * Set or reset another user's 4-digit PIN (ADMIN+ required, and the effective role must
+ * rank above the target's; self-service uses PUT /api/me/pin)
  */
 const pinSchema = z.object({
   pin: z.string().regex(/^\d{4}$/, 'PIN must be exactly 4 digits'),
@@ -427,16 +428,25 @@ usersRouter.put('/:id/pin', requireMinRole('ADMIN'), async (req, res, next) => {
       })
     }
 
-    await setUserPin(tenantId, id, parse.data.pin)
-
-    res.json({ success: true, message: 'PIN set successfully' })
-  } catch (e) {
-    if (e instanceof Error && e.message === 'User not found') {
+    const result = await setUserPin(tenantId, id, parse.data.pin, req.user!.role)
+    if (!result.ok) {
+      if (result.reason === 'FORBIDDEN') {
+        return res.status(403).json({
+          success: false,
+          error: {
+            message: "Setting this user's PIN requires a higher role than theirs",
+            code: 'FORBIDDEN',
+          },
+        })
+      }
       return res.status(404).json({
         success: false,
         error: { message: 'User not found', code: 'NOT_FOUND' },
       })
     }
+
+    res.json({ success: true, message: 'PIN set successfully' })
+  } catch (e) {
     next(e)
   }
 })
