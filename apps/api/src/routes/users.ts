@@ -323,12 +323,14 @@ usersRouter.put('/:id', requireMinRole('ADMIN'), async (req, res, next) => {
 
 /**
  * PUT /api/users/:id/role
- * Update a user's role (OWNER required for OWNER changes, ADMIN+ for others)
+ * Update a user's role. ADMIN+ only. An OWNER may change anyone, themselves
+ * included; any other actor may only change users of a strictly lower role
+ * and never their own. The actor is the active PIN profile when there is one.
  */
 usersRouter.put('/:id/role', requireMinRole('ADMIN'), async (req, res, next) => {
   try {
     const tenantId = req.user!.tenantId
-    const requestingUserRole = req.user!.role as UserRole
+    const actor = { userId: req.user!.profileUserId || req.user!.userId, role: req.user!.role }
     const { id } = req.params
 
     const parse = updateRoleSchema.safeParse(req.body)
@@ -339,7 +341,7 @@ usersRouter.put('/:id/role', requireMinRole('ADMIN'), async (req, res, next) => 
       })
     }
 
-    const result = await updateUserRole(tenantId, id, parse.data.role as UserRole, requestingUserRole)
+    const result = await updateUserRole(tenantId, id, parse.data.role as UserRole, actor)
 
     if (!result.success) {
       const statusCode = result.error === 'User not found' ? 404 : 403

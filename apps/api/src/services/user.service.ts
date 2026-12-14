@@ -263,6 +263,13 @@ export interface UserUpdateActor {
   role: string
 }
 
+/** True when the actor's role ranks strictly above the target's; an unrecognised role ranks 0. */
+function outranks(actorRole: string, targetRole: string): boolean {
+  const actorRank = ROLE_HIERARCHY[actorRole as keyof typeof ROLE_HIERARCHY] ?? 0
+  const targetRank = ROLE_HIERARCHY[targetRole as keyof typeof ROLE_HIERARCHY] ?? 0
+  return actorRank > targetRank
+}
+
 export type UpdateUserResult =
   | { ok: true; user: SafeUser }
   | { ok: false; reason: 'NOT_FOUND' | 'FORBIDDEN' }
@@ -305,9 +312,7 @@ export async function updateUser(
 
   const touchesGuardedField = HIERARCHY_GUARDED_FIELDS.some((field) => data[field] !== undefined)
   if (touchesGuardedField && existing.id !== actor.userId) {
-    const actorRank = ROLE_HIERARCHY[actor.role as keyof typeof ROLE_HIERARCHY] ?? 0
-    const targetRank = ROLE_HIERARCHY[existing.role as keyof typeof ROLE_HIERARCHY] ?? 0
-    if (actorRank <= targetRank) {
+    if (!outranks(actor.role, existing.role)) {
       return { ok: false, reason: 'FORBIDDEN' }
     }
   }
@@ -324,13 +329,19 @@ export async function updateUser(
 }
 
 /**
- * Update user role (separate function for role changes)
+ * Update user role (separate function for role changes).
+ *
+ * Only an OWNER may change an OWNER's role, promote to OWNER, or change their
+ * own role. Any other actor must rank strictly above the target and must not be
+ * the target. The actor is the effective person (the PIN profile's when one is
+ * active); the id check matters because a token keeps its old role until it
+ * expires, so rank alone would let a just-demoted user restore themselves.
  */
 export async function updateUserRole(
   tenantId: string,
   userId: string,
   newRole: UserRole,
-  requestingUserRole: UserRole
+  actor: UserUpdateActor
 ): Promise<{ success: boolean; user?: SafeUser; error?: string }> {
   // Verify user belongs to tenant
   const existing = await prisma.user.findFirst({
@@ -343,13 +354,12 @@ export async function updateUserRole(
   }
 
   // Prevent non-owners from changing roles to OWNER
-  if (newRole === 'OWNER' && requestingUserRole !== 'OWNER') {
+  if (newRole === 'OWNER' && actor.role !== 'OWNER') {
     return { success: false, error: 'Only owners can promote users to owner' }
   }
 
-  // Prevent demoting owners (only owner can demote themselves)
-  if (existing.role === 'OWNER' && requestingUserRole !== 'OWNER') {
-    return { success: false, error: 'Cannot demote an owner' }
+  if (actor.role !== 'OWNER' && (existing.id === actor.userId || !outranks(actor.role, existing.role))) {
+    return { success: false, error: "Changing this user's role requires a higher role than theirs" }
   }
 
   // Prevent changing to SUPER_ADMIN
@@ -423,9 +433,7 @@ export async function deleteUser(
     return { success: false, error: 'Cannot delete an owner. Transfer ownership first.' }
   }
 
-  const actorRank = ROLE_HIERARCHY[actor.role as keyof typeof ROLE_HIERARCHY] ?? 0
-  const targetRank = ROLE_HIERARCHY[existing.role as keyof typeof ROLE_HIERARCHY] ?? 0
-  if (actorRank <= targetRank) {
+  if (!outranks(actor.role, existing.role)) {
     return { success: false, error: 'Deleting this user requires a higher role than theirs' }
   }
 
@@ -473,9 +481,7 @@ export async function setUserPin(
     return { ok: false, reason: 'NOT_FOUND' }
   }
 
-  const actorRank = ROLE_HIERARCHY[actorRole as keyof typeof ROLE_HIERARCHY] ?? 0
-  const targetRank = ROLE_HIERARCHY[existing.role as keyof typeof ROLE_HIERARCHY] ?? 0
-  if (actorRank <= targetRank) {
+  if (!outranks(actorRole, existing.role)) {
     return { ok: false, reason: 'FORBIDDEN' }
   }
 

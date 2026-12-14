@@ -424,7 +424,7 @@ describe('user.service', () => {
     it('should prevent non-owners from promoting to OWNER', async () => {
       vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'user-1', role: 'STAFF' } as never)
 
-      const result = await userService.updateUserRole('tenant-1', 'user-1', 'OWNER', 'ADMIN')
+      const result = await userService.updateUserRole('tenant-1', 'user-1', 'OWNER', { userId: 'actor-1', role: 'ADMIN' })
 
       expect(result.success).toBe(false)
       expect(result.error).toContain('Only owners can promote')
@@ -433,7 +433,7 @@ describe('user.service', () => {
     it('should prevent changing role to SUPER_ADMIN', async () => {
       vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'user-1', role: 'STAFF' } as never)
 
-      const result = await userService.updateUserRole('tenant-1', 'user-1', 'SUPER_ADMIN', 'OWNER')
+      const result = await userService.updateUserRole('tenant-1', 'user-1', 'SUPER_ADMIN', { userId: 'actor-1', role: 'OWNER' })
 
       expect(result.success).toBe(false)
       expect(result.error).toContain('Cannot set role to SUPER_ADMIN')
@@ -445,7 +445,7 @@ describe('user.service', () => {
       vi.mocked(prisma.user.groupBy).mockResolvedValue([{ role: 'OWNER', _count: { id: 0 } }] as never)
       vi.mocked(prisma.user.update).mockResolvedValue({ id: 'user-1', role: 'OWNER' } as never)
 
-      const result = await userService.updateUserRole('tenant-1', 'user-1', 'OWNER', 'OWNER')
+      const result = await userService.updateUserRole('tenant-1', 'user-1', 'OWNER', { userId: 'actor-1', role: 'OWNER' })
 
       expect(result.success).toBe(true)
     })
@@ -454,12 +454,95 @@ describe('user.service', () => {
       vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'user-1', role: 'DOCTOR' } as never)
       vi.mocked(prisma.user.update).mockResolvedValue({ id: 'user-1', role: 'DOCTOR' } as never)
 
-      const result = await userService.updateUserRole('tenant-1', 'user-1', 'DOCTOR', 'ADMIN')
+      const result = await userService.updateUserRole('tenant-1', 'user-1', 'DOCTOR', { userId: 'actor-1', role: 'ADMIN' })
 
       // Should not check limits since role is the same
       expect(prisma.subscription.findUnique).not.toHaveBeenCalled()
       expect(prisma.user.groupBy).not.toHaveBeenCalled()
       expect(result.success).toBe(true)
+    })
+
+    describe('role hierarchy', () => {
+      const HIERARCHY_ERROR = "Changing this user's role requires a higher role than theirs"
+
+      function givenTarget(id: string, role: string) {
+        vi.mocked(prisma.user.findFirst).mockResolvedValue({ id, role } as never)
+        vi.mocked(prisma.subscription.findUnique).mockResolvedValue(null)
+        vi.mocked(prisma.user.groupBy).mockResolvedValue([] as never)
+        vi.mocked(prisma.user.update).mockResolvedValue({ id, role: 'STAFF' } as never)
+      }
+
+      it.each([
+        ['ADMIN', 'target-admin', 'ADMIN'],
+        ['ADMIN', 'target-owner', 'OWNER'],
+        ['ADMIN', 'actor-1', 'ADMIN'],
+      ])('rejects an %s actor changing the role of %s (%s)', async (actorRole, targetId, targetRole) => {
+        givenTarget(targetId, targetRole)
+
+        const result = await userService.updateUserRole('tenant-1', targetId, 'STAFF', {
+          userId: 'actor-1',
+          role: actorRole,
+        })
+
+        expect(result).toEqual({ success: false, error: HIERARCHY_ERROR })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it('rejects an actor whose token role is ADMIN but who is the target, even if the stored role is lower', async () => {
+        givenTarget('actor-1', 'STAFF')
+
+        const result = await userService.updateUserRole('tenant-1', 'actor-1', 'ADMIN', {
+          userId: 'actor-1',
+          role: 'ADMIN',
+        })
+
+        expect(result).toEqual({ success: false, error: HIERARCHY_ERROR })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it('rejects an actor with an unrecognised role', async () => {
+        givenTarget('user-1', 'STAFF')
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'DOCTOR', {
+          userId: 'actor-1',
+          role: 'MYSTERY',
+        })
+
+        expect(result).toEqual({ success: false, error: HIERARCHY_ERROR })
+        expect(prisma.user.update).not.toHaveBeenCalled()
+      })
+
+      it.each(['CLINIC_ADMIN', 'DOCTOR', 'STAFF'])('allows an ADMIN actor to change the role of a %s', async (targetRole) => {
+        givenTarget('user-1', targetRole)
+
+        const result = await userService.updateUserRole('tenant-1', 'user-1', 'STAFF', {
+          userId: 'actor-1',
+          role: 'ADMIN',
+        })
+
+        expect(result.success).toBe(true)
+        expect(prisma.user.update).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: 'user-1' }, data: { role: 'STAFF' } })
+        )
+      })
+
+      it.each([
+        ['an ADMIN', 'target-1', 'ADMIN'],
+        ['another OWNER', 'target-1', 'OWNER'],
+        ['themselves', 'actor-1', 'OWNER'],
+      ])('allows an OWNER actor to change the role of %s', async (_label, targetId, targetRole) => {
+        givenTarget(targetId, targetRole)
+
+        const result = await userService.updateUserRole('tenant-1', targetId, 'DOCTOR', {
+          userId: 'actor-1',
+          role: 'OWNER',
+        })
+
+        expect(result.success).toBe(true)
+        expect(prisma.user.update).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: targetId }, data: { role: 'DOCTOR' } })
+        )
+      })
     })
   })
 

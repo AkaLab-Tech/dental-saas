@@ -5,6 +5,7 @@ import { Permission } from '@dental/shared'
 import { usePermissions } from '@/hooks/usePermissions'
 import { useAuthStore } from '@/stores/auth.store'
 import { useLockStore } from '@/stores/lock.store'
+import { ROLE_HIERARCHY } from '@/lib/constants'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import {
   listUsers,
@@ -48,6 +49,9 @@ export function UsersPage() {
   const { can } = usePermissions()
   const currentUser = useAuthStore((s) => s.user)
   const fetchProfiles = useLockStore((s) => s.fetchProfiles)
+  const activeProfileRole = useLockStore((s) => s.activeUser?.role)
+  const effectiveRole = activeProfileRole || currentUser?.role
+  const effectiveRank = ROLE_HIERARCHY[effectiveRole as keyof typeof ROLE_HIERARCHY] ?? 0
 
   // Data
   const [users, setUsers] = useState<UserProfile[]>([])
@@ -280,6 +284,10 @@ export function UsersPage() {
             <tbody className="divide-y divide-gray-100">
               {users.map((user) => {
                 const isSelf = user.id === currentUser?.id
+                // Mirrors the API: only an OWNER may act on a role at or above their own.
+                const outranksRow =
+                  effectiveRole === 'OWNER' ||
+                  effectiveRank > (ROLE_HIERARCHY[user.role as keyof typeof ROLE_HIERARCHY] ?? 0)
                 return (
                   <tr key={user.id} className="hover:bg-gray-50">
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">
@@ -311,7 +319,7 @@ export function UsersPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {!isSelf && can(Permission.USERS_UPDATE) && (
+                      {!isSelf && outranksRow && can(Permission.USERS_UPDATE) && (
                         <div className="relative inline-block">
                           <button
                             onClick={(e) => { e.stopPropagation(); setOpenMenuId(openMenuId === user.id ? null : user.id) }}

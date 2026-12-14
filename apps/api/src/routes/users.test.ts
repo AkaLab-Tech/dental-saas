@@ -288,6 +288,188 @@ describe('/api/users/:id — role hierarchy', () => {
     })
   })
 
+  describe('PUT /api/users/:id/role — role hierarchy', () => {
+    // An OWNER may change anyone's role, themselves included. An ADMIN may
+    // change only CLINIC_ADMIN, DOCTOR and STAFF users, never their own. The
+    // actor is the active PIN profile's person and role when there is one.
+    //
+    // The fixture tenant has no subscription, so the free limits apply (one
+    // admin, shared by OWNER, ADMIN and CLINIC_ADMIN) and it already holds
+    // more than that. Every case therefore assigns STAFF or DOCTOR, which the
+    // free plan does not block. That also means a 403 here can only come from
+    // the hierarchy, and the rejections assert its message to prove it.
+    const HIERARCHY_MESSAGE = "Changing this user's role requires a higher role than theirs"
+    const originalRoles = {
+      owner: 'OWNER',
+      otherOwner: 'OWNER',
+      admin: 'ADMIN',
+      otherAdmin: 'ADMIN',
+      staff: 'STAFF',
+      clinicAdmin: 'CLINIC_ADMIN',
+      doctor: 'DOCTOR',
+    } as const
+    let otherTenantId: string
+    let otherTenantUserId: string
+
+    beforeAll(async () => {
+      const other = await prisma.tenant.create({
+        data: { name: 'Users role other', slug: `users-role-other-${run}` },
+      })
+      otherTenantId = other.id
+      const user = await prisma.user.create({
+        data: {
+          tenantId: otherTenantId,
+          email: emailFor('role-foreign-staff'),
+          firstName: 'foreign',
+          lastName: 'Hierarchy',
+          passwordHash: await hashPassword('Password123!'),
+          role: 'STAFF',
+        },
+      })
+      otherTenantUserId = user.id
+    })
+    async function resetRoles() {
+      for (const key of Object.keys(originalRoles) as (keyof typeof originalRoles)[]) {
+        await prisma.user.update({ where: { id: ids[key] }, data: { role: originalRoles[key] } })
+      }
+    }
+
+    afterAll(async () => {
+      await resetRoles() // the DELETE block below shares these users
+      await prisma.user.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.tenant.delete({ where: { id: otherTenantId } }).catch(() => {})
+    })
+
+    beforeEach(resetRoles)
+
+    async function roleOf(id: string) {
+      return (await prisma.user.findUniqueOrThrow({ where: { id }, select: { role: true } })).role
+    }
+
+    function putRole(id: string, role: string, opts: { token: string; profileToken?: string }) {
+      const req = api().put(`/api/users/${id}/role`).set('Authorization', `Bearer ${opts.token}`)
+      if (opts.profileToken) req.set('X-Profile-Token', opts.profileToken)
+      return req.send({ role })
+    }
+
+    const ownerToken = () => generateToken(ids.owner, tenantId, 'OWNER')
+
+    async function expectRejected(res: { status: number; body: { error: { code: string; message: string } } }, id: string, unchanged: string) {
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
+      expect(res.body.error.message).toBe(HIERARCHY_MESSAGE)
+      expect(await roleOf(id)).toBe(unchanged)
+    }
+
+    it('rejects an ADMIN changing the role of an OWNER', async () => {
+      await expectRejected(await putRole(ids.owner, 'STAFF', { token: adminToken() }), ids.owner, 'OWNER')
+    })
+
+    it('rejects an ADMIN changing the role of another ADMIN', async () => {
+      await expectRejected(await putRole(ids.otherAdmin, 'STAFF', { token: adminToken() }), ids.otherAdmin, 'ADMIN')
+    })
+
+    it('rejects an ADMIN changing their own role', async () => {
+      await expectRejected(await putRole(ids.admin, 'STAFF', { token: adminToken() }), ids.admin, 'ADMIN')
+    })
+
+    it('rejects an ADMIN promoting a user to OWNER and leaves the role alone', async () => {
+      const res = await putRole(ids.staff, 'OWNER', { token: adminToken() })
+
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
+      expect(res.body.error.message).toBe('Only owners can promote users to owner')
+      expect(await roleOf(ids.staff)).toBe('STAFF')
+    })
+
+    it("rejects an ADMIN PIN profile changing an OWNER's role on that OWNER's login", async () => {
+      const res = await putRole(ids.owner, 'STAFF', {
+        token: ownerToken(),
+        profileToken: generateProfileToken(ids.admin, tenantId, 'ADMIN'),
+      })
+
+      await expectRejected(res, ids.owner, 'OWNER')
+    })
+
+    it('rejects an ADMIN PIN profile changing another ADMIN on an OWNER login', async () => {
+      const res = await putRole(ids.otherAdmin, 'STAFF', {
+        token: ownerToken(),
+        profileToken: generateProfileToken(ids.admin, tenantId, 'ADMIN'),
+      })
+
+      await expectRejected(res, ids.otherAdmin, 'ADMIN')
+    })
+
+    it("rejects an ADMIN PIN profile changing its own person's role on an OWNER login", async () => {
+      const res = await putRole(ids.admin, 'STAFF', {
+        token: ownerToken(),
+        profileToken: generateProfileToken(ids.admin, tenantId, 'ADMIN'),
+      })
+
+      await expectRejected(res, ids.admin, 'ADMIN')
+    })
+
+    it('rejects a person now stored as STAFF who still holds a profile token saying ADMIN, changing their own role', async () => {
+      // The token keeps the role it was issued with for 24h. Rank alone would
+      // let this person restore themselves; the person's id refuses it.
+      await prisma.user.update({ where: { id: ids.otherAdmin }, data: { role: 'STAFF' } })
+
+      const res = await putRole(ids.otherAdmin, 'DOCTOR', {
+        token: ownerToken(),
+        profileToken: generateProfileToken(ids.otherAdmin, tenantId, 'ADMIN'),
+      })
+
+      await expectRejected(res, ids.otherAdmin, 'STAFF')
+    })
+
+    it.each(['clinicAdmin', 'doctor', 'staff'] as const)('allows an ADMIN to change the role of a %s', async (target) => {
+      const newRole = target === 'staff' ? 'DOCTOR' : 'STAFF'
+      const res = await putRole(ids[target], newRole, { token: adminToken() })
+
+      expect(res.status).toBe(200)
+      expect(await roleOf(ids[target])).toBe(newRole)
+    })
+
+    it('allows an ADMIN PIN profile to change a STAFF user on an OWNER login', async () => {
+      const res = await putRole(ids.staff, 'DOCTOR', {
+        token: ownerToken(),
+        profileToken: generateProfileToken(ids.admin, tenantId, 'ADMIN'),
+      })
+
+      expect(res.status).toBe(200)
+      expect(await roleOf(ids.staff)).toBe('DOCTOR')
+    })
+
+    it.each(['admin', 'otherOwner', 'owner'] as const)('allows an OWNER to change the role of %s', async (target) => {
+      const res = await putRole(ids[target], 'DOCTOR', { token: ownerToken() })
+
+      expect(res.status).toBe(200)
+      expect(await roleOf(ids[target])).toBe('DOCTOR')
+    })
+
+    it.each(['CLINIC_ADMIN', 'DOCTOR', 'STAFF'] as const)('rejects a %s requester below the minimum role', async (role) => {
+      const res = await putRole(ids.staff, 'DOCTOR', { token: generateToken(ids.doctor, tenantId, role) })
+
+      expect(res.status).toBe(403)
+      expect(await roleOf(ids.staff)).toBe('STAFF')
+    })
+
+    it('answers 404 NOT_FOUND for an unknown id', async () => {
+      const res = await putRole(crypto.randomUUID(), 'STAFF', { token: adminToken() })
+
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('NOT_FOUND')
+    })
+
+    it('answers 404 NOT_FOUND for a user of another tenant and leaves their role alone', async () => {
+      const res = await putRole(otherTenantUserId, 'DOCTOR', { token: ownerToken() })
+
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('NOT_FOUND')
+      expect(await roleOf(otherTenantUserId)).toBe('STAFF')
+    })
+  })
+
   describe('DELETE /api/users/:id — role hierarchy', () => {
     // A requester may delete only a user whose role is strictly lower than
     // their own. Neither the person acting nor the account of the login in use
