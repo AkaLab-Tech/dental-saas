@@ -567,4 +567,60 @@ describe('user.service', () => {
       })
     })
   })
+
+  describe('setUserPin', () => {
+    // The actor must rank strictly above the target; an unrecognised actor role
+    // ranks lowest. Nothing is written unless the check passes.
+    it.each([
+      ['an equal role', 'ADMIN', 'ADMIN'],
+      ['an equal role, at the top', 'OWNER', 'OWNER'],
+      ['a higher role', 'ADMIN', 'OWNER'],
+      ['a higher role, from further down', 'CLINIC_ADMIN', 'ADMIN'],
+    ])('rejects resetting the PIN of a user with %s', async (_label, actorRole, targetRole) => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'target', role: targetRole } as never)
+
+      const result = await userService.setUserPin('tenant-1', 'target', '1234', actorRole)
+
+      expect(result).toEqual({ ok: false, reason: 'FORBIDDEN' })
+      expect(prisma.user.update).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['OWNER', 'ADMIN'],
+      ['ADMIN', 'CLINIC_ADMIN'],
+      ['ADMIN', 'DOCTOR'],
+      ['ADMIN', 'STAFF'],
+    ])('lets a %s reset the PIN of a %s', async (actorRole, targetRole) => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'target', role: targetRole } as never)
+      vi.mocked(prisma.user.update).mockResolvedValue({ id: 'target' } as never)
+
+      const result = await userService.setUserPin('tenant-1', 'target', '1234', actorRole)
+
+      expect(result).toEqual({ ok: true })
+      expect(prisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'target' }, data: { pinHash: 'hashed_password' } })
+      )
+    })
+
+    it('treats an unrecognised actor role as the lowest, never as privileged', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValue({ id: 'target', role: 'STAFF' } as never)
+
+      const result = await userService.setUserPin('tenant-1', 'target', '1234', 'SUPER_ADMIN')
+
+      expect(result).toEqual({ ok: false, reason: 'FORBIDDEN' })
+      expect(prisma.user.update).not.toHaveBeenCalled()
+    })
+
+    it('reports NOT_FOUND when the target is not in the tenant', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null)
+
+      const result = await userService.setUserPin('tenant-1', 'missing', '1234', 'OWNER')
+
+      expect(result).toEqual({ ok: false, reason: 'NOT_FOUND' })
+      expect(prisma.user.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'missing', tenantId: 'tenant-1' } })
+      )
+      expect(prisma.user.update).not.toHaveBeenCalled()
+    })
+  })
 })

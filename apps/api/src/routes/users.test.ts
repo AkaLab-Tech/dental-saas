@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import crypto from 'crypto'
 import { api } from '../test/http.js'
 import { prisma } from '@dental/database'
-import { hashPassword } from '../services/auth.service.js'
+import { hashPassword, verifyPassword } from '../services/auth.service.js'
 import { generateToken, generateProfileToken } from '../test/tokens.js'
 
 // PUT /api/users/:id applies the role hierarchy to a user's email and active
@@ -23,12 +23,17 @@ describe('/api/users/:id — role hierarchy', () => {
   const emailFor = (who: string) => `${who}-${run}@users-hierarchy.test`
 
   let tenantId: string
-  const ids: Record<'owner' | 'admin' | 'otherAdmin' | 'staff' | 'clinicAdmin', string> = {
+  const ids: Record<
+    'owner' | 'otherOwner' | 'admin' | 'otherAdmin' | 'staff' | 'clinicAdmin' | 'doctor',
+    string
+  > = {
     owner: '',
+    otherOwner: '',
     admin: '',
     otherAdmin: '',
     staff: '',
     clinicAdmin: '',
+    doctor: '',
   }
 
   beforeAll(async () => {
@@ -40,10 +45,12 @@ describe('/api/users/:id — role hierarchy', () => {
 
     for (const [key, role] of [
       ['owner', 'OWNER'],
+      ['otherOwner', 'OWNER'],
       ['admin', 'ADMIN'],
       ['otherAdmin', 'ADMIN'],
       ['staff', 'STAFF'],
       ['clinicAdmin', 'CLINIC_ADMIN'],
+      ['doctor', 'DOCTOR'],
     ] as const) {
       const user = await prisma.user.create({
         data: { tenantId, email: emailFor(key), firstName: key, lastName: 'Hierarchy', passwordHash, role },
@@ -162,6 +169,122 @@ describe('/api/users/:id — role hierarchy', () => {
 
       expect(res.status).toBe(403)
       expect((await stored(ids.staff)).email).toBe(emailFor('staff'))
+    })
+  })
+
+  describe('PUT /api/users/:id/pin — role hierarchy', () => {
+    // Resetting another user's PIN needs a role strictly above the target's,
+    // like updating or deleting them. Every target starts with a known PIN hash
+    // so "unchanged" means the same hash, not null staying null. Every success
+    // asserts the new PIN verifies against the stored hash.
+    const OLD_PIN = '1111'
+    const NEW_PIN = '7482'
+    const pinTargets = ['owner', 'otherOwner', 'admin', 'otherAdmin', 'staff', 'clinicAdmin', 'doctor'] as const
+    let oldHash: string
+    let otherTenantId: string
+    let otherTenantUserId: string
+
+    beforeAll(async () => {
+      oldHash = await hashPassword(OLD_PIN)
+      const other = await prisma.tenant.create({
+        data: { name: 'Users hierarchy other', slug: `users-hierarchy-other-${run}` },
+      })
+      otherTenantId = other.id
+      const user = await prisma.user.create({
+        data: {
+          tenantId: otherTenantId,
+          email: emailFor('foreign-staff'),
+          firstName: 'foreign',
+          lastName: 'Hierarchy',
+          passwordHash: await hashPassword('Password123!'),
+          role: 'STAFF',
+          pinHash: oldHash,
+        },
+      })
+      otherTenantUserId = user.id
+    })
+
+    afterAll(async () => {
+      await prisma.user.deleteMany({ where: { tenantId: otherTenantId } })
+      await prisma.tenant.delete({ where: { id: otherTenantId } }).catch(() => {})
+    })
+
+    beforeEach(async () => {
+      await prisma.user.updateMany({
+        where: { id: { in: pinTargets.map((k) => ids[k]) } },
+        data: { pinHash: oldHash },
+      })
+    })
+
+    async function pinHashOf(id: string) {
+      return (await prisma.user.findUniqueOrThrow({ where: { id }, select: { pinHash: true } })).pinHash
+    }
+
+    function putPin(id: string, opts: { token: string; profileToken?: string }) {
+      const req = api().put(`/api/users/${id}/pin`).set('Authorization', `Bearer ${opts.token}`)
+      if (opts.profileToken) req.set('X-Profile-Token', opts.profileToken)
+      return req.send({ pin: NEW_PIN })
+    }
+
+    async function expectRejected(res: { status: number; body: any }, id: string) {
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe('FORBIDDEN')
+      expect(await pinHashOf(id)).toBe(oldHash)
+    }
+
+    async function expectReset(res: { status: number }, id: string) {
+      expect(res.status).toBe(200)
+      const hash = await pinHashOf(id)
+      expect(hash).not.toBe(oldHash)
+      expect(await verifyPassword(NEW_PIN, hash!)).toBe(true)
+    }
+
+    it('rejects an ADMIN resetting the PIN of an OWNER', async () => {
+      await expectRejected(await putPin(ids.owner, { token: adminToken() }), ids.owner)
+    })
+
+    it("rejects an ADMIN PIN profile resetting an OWNER's PIN on that OWNER's login", async () => {
+      const res = await putPin(ids.owner, {
+        token: generateToken(ids.owner, tenantId, 'OWNER'),
+        profileToken: generateProfileToken(ids.admin, tenantId, 'ADMIN'),
+      })
+
+      await expectRejected(res, ids.owner)
+    })
+
+    it('rejects an ADMIN resetting the PIN of another ADMIN', async () => {
+      await expectRejected(await putPin(ids.otherAdmin, { token: adminToken() }), ids.otherAdmin)
+    })
+
+    it('rejects an OWNER resetting the PIN of another OWNER', async () => {
+      const res = await putPin(ids.otherOwner, { token: generateToken(ids.owner, tenantId, 'OWNER') })
+
+      await expectRejected(res, ids.otherOwner)
+    })
+
+    it.each(['admin', 'staff'] as const)('allows an OWNER to reset the PIN of a %s', async (target) => {
+      const res = await putPin(ids[target], { token: generateToken(ids.owner, tenantId, 'OWNER') })
+
+      await expectReset(res, ids[target])
+    })
+
+    it.each(['clinicAdmin', 'doctor', 'staff'] as const)('allows an ADMIN to reset the PIN of a %s', async (target) => {
+      await expectReset(await putPin(ids[target], { token: adminToken() }), ids[target])
+    })
+
+    it('answers 404 NOT_FOUND for an unknown id', async () => {
+      const res = await putPin(crypto.randomUUID(), { token: adminToken() })
+
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('NOT_FOUND')
+    })
+
+    it('answers 404 NOT_FOUND for a user of another tenant and leaves their PIN alone', async () => {
+      const res = await putPin(otherTenantUserId, { token: adminToken() })
+
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('NOT_FOUND')
+      expect(await pinHashOf(otherTenantUserId)).toBe(oldHash)
     })
   })
 

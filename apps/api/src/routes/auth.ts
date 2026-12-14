@@ -172,8 +172,9 @@ function pinLoginTargetUserId(req: Request): string | undefined {
 // the caller's own tenant) and narrow: because the key is the TARGET, a locked
 // profile does not throttle the kiosk for anyone else. A throttle, not a hard
 // lock — at the lock screen the PIN *is* the credential, there is no fallback,
-// and recovery is an ADMIN resetting the PIN via PUT /api/users/:id/pin, so it must
-// expire on its own.
+// and recovery is someone with a higher role resetting the PIN via PUT
+// /api/users/:id/pin, or the person's own password through PUT /api/me/pin, so it
+// must expire on its own.
 const pinLoginTargetLimiter = createRateLimiter({
   windowMs: LOGIN_RATE_LIMIT_WINDOW_MS,
   limit: 10,
