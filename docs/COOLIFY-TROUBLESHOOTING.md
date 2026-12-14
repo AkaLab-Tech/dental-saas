@@ -168,22 +168,12 @@ Traefik (reverse proxy) mantiene cache de los backends y puede apuntar a contene
 ssh $COOLIFY_SSH_USER@$COOLIFY_SSH_HOST "docker restart coolify-proxy"
 ```
 
-**Solución Permanente: Post-Deployment Hook (RECOMENDADO):**
-
-1. Ve a **Coolify UI → Applications → AlveoDent App**
-2. Navega a **Advanced → Deployment**
-3. En **Post Deployment Command**, ingresa:
-   ```
-   docker restart coolify-proxy
-   ```
-4. Guarda los cambios
-
-Esto reiniciará automáticamente el proxy después de cada deploy, asegurando que Traefik recargue sus rutas.
+**No usar un Post-Deployment Hook:** reiniciar el proxy después de cada deploy agrega corte. Deja **Advanced → Deployment → Post Deployment Command** vacío. Ver [Deploy outage and policy](./COOLIFY-DEPLOYMENT.md#deploy-outage-and-policy). El reinicio manual de arriba queda solo como arreglo de emergencia.
 
 **Prevención Adicional (Implementado en docker-compose.yml):**
 
 1. **`stop_grace_period: 30s`** - Da tiempo al contenedor para apagarse de forma ordenada y permitir que las peticiones en curso terminen antes de que Docker lo fuerce a detenerse
-2. **Docker healthcheck** - Verifica `/api/health` cada 10s con 30s de start_period
+2. **Docker healthcheck** - Verifica `/api/health` cada 10s con 30s de start_period; durante el arranque sondea cada 2s (`start_interval: 2s`, hipótesis de #785 aún sin confirmar)
 3. **Traefik labels** - Configura healthcheck en el load balancer
 
 ```yaml
@@ -195,6 +185,7 @@ healthcheck:
   timeout: 5s
   retries: 5
   start_period: 30s
+  start_interval: 2s
 labels:
   - "traefik.http.services.api.loadbalancer.healthcheck.path=/api/health"
   - "traefik.http.services.api.loadbalancer.healthcheck.interval=10s"

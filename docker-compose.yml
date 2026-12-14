@@ -26,6 +26,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+      # Probe every second while starting so dependents do not wait a full interval.
+      start_interval: 1s
 
   dental-redis:
     image: redis:7-alpine
@@ -54,6 +56,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # Without a start_period the first probe ran a full interval (10 s) after start,
+      # and the API waits for this check (#785).
+      start_period: 10s
+      start_interval: 1s
 
   api:
     build:
@@ -102,6 +108,9 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+      # Hypothesis (#785, not yet confirmed): the proxy routes only to healthy containers,
+      # so a 2 s probe during start-up shortens the time until traffic resumes.
+      start_interval: 2s
     # journald keeps the log lines after Coolify removes the container on the next deploy.
     # `docker logs` and Coolify's log view still work (Docker reads journald back).
     # See docs/LOGS.md for host retention.
@@ -131,8 +140,6 @@ services:
     stop_grace_period: 30s
     labels:
       - "traefik.docker.network=coolify"
-    depends_on:
-      - api
     networks:
       - dental-network
       - coolify
@@ -145,6 +152,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+      # Hypothesis (#785, not yet confirmed): see the api healthcheck.
+      start_interval: 2s
 
   app:
     build:
@@ -158,8 +167,6 @@ services:
     stop_grace_period: 30s
     # NOTE: Coolify handles routing via its reverse proxy (Traefik).
     # Do not expose ports directly - use Coolify's domain configuration instead.
-    depends_on:
-      - api
     networks:
       - dental-network
       - coolify
@@ -174,6 +181,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+      # Hypothesis (#785, not yet confirmed): see the api healthcheck.
+      start_interval: 2s
     # NOTE: Do NOT add custom traefik.http.services.* labels here.
     # Coolify auto-generates Traefik routing labels and custom ones create
     # conflicting service definitions that cause gateway timeouts.
@@ -184,6 +193,11 @@ services:
     # so preview deployments and local runs never upload anything.
     build: ./docker/backup
     restart: unless-stopped
+    # The image inherits STOPSIGNAL SIGINT from postgres:16-alpine, and the shell running
+    # "backup.sh daemon" ignores SIGINT during sleep. In three measured deploys dockerd
+    # logged one 30 s "failed to exit within 30s of signal 2" wait; the container is
+    # presumed to be this one (see docs/COOLIFY-DEPLOYMENT.md). SIGTERM stops it at once (#785).
+    stop_signal: SIGTERM
     environment:
       PGHOST: dental-postgres
       PGPORT: "5432"
