@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import request from 'supertest'
+import { loopbackAgent } from '../test/loopback.js'
 
 // Unit coverage for the DB-error branch of GET /api/health, which the
 // existing health.integration.test.ts (real DB, always healthy) can't
@@ -28,7 +28,7 @@ describe('GET /api/health (unit, mocked DB)', () => {
     queryRawMock.mockResolvedValue([{ '?column?': 1 }])
     const { app } = await import('../app.js')
 
-    const response = await request(app).get('/api/health')
+    const response = await (await loopbackAgent(app)).get('/api/health')
 
     expect(response.status).toBe(200)
     expect(response.body.status).toBe('ok')
@@ -43,7 +43,7 @@ describe('GET /api/health (unit, mocked DB)', () => {
     const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
     const { app } = await import('../app.js')
 
-    const response = await request(app).get('/api/health')
+    const response = await (await loopbackAgent(app)).get('/api/health')
 
     expect(response.status).toBe(503)
     expect(warnSpy).toHaveBeenCalledTimes(1)
