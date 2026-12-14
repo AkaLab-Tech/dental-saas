@@ -123,13 +123,10 @@ For each service:
 
 ### 9. Post-Deployment Hook
 
-⚠️ **CRITICAL** - Prevents 504 Gateway Timeout issues:
+Do not restart the proxy after each deploy: it adds downtime. See [Deploy outage and policy](./COOLIFY-DEPLOYMENT.md#deploy-outage-and-policy).
 
 - [ ] Go to **Advanced → Deployment**
-- [ ] In **Post Deployment Command**, enter:
-  ```bash
-  docker restart coolify-proxy
-  ```
+- [ ] Leave **Post Deployment Command** empty
 - [ ] Click **Save**
 
 ### 10. Redeploy
@@ -250,8 +247,7 @@ If anything goes wrong, refer to:
 ### Common Issues Quick Reference
 
 **504 Gateway Timeout:**
-- Restart Coolify proxy: `docker restart coolify-proxy`
-- Verify post-deployment hook is configured
+- Emergency fix: restart the Coolify proxy with `docker restart coolify-proxy` (do not set it as a post-deployment hook)
 
 **CORS Errors:**
 - Check `CORS_ORIGIN` exactly matches frontend domain

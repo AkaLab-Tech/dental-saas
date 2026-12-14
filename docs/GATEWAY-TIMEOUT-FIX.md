@@ -177,21 +177,25 @@ Option B — Remove the Traefik restart entirely (if fixes 1-3 resolve the issue
 - [x] **PR #153**: Show "session expired" message on auto-logout redirect
 - [x] Cleaned malformed sslip.io URLs from all Coolify projects
 
+### Implemented (verified against the code on 2026-12-14; landed in #291 for #207)
+- [x] Fix 1: Health check with DB verification (`SELECT 1`, 503 on failure) - `apps/api/src/routes/health.ts`
+- [x] Fix 2: Eager DB init + `connectionTimeoutMillis: 5000` - `connectDatabase()` and the Pool in `packages/database/src/index.ts`, awaited before `app.listen` in `apps/api/src/index.ts`
+- [x] Fix 3: Graceful shutdown (SIGTERM/SIGINT, 25 s force exit) - `apps/api/src/index.ts`
+
 ### Pending (lower priority — implement if timeouts persist after PR #152)
-- [ ] Fix 1: Health check with DB verification (`SELECT 1`)
-- [ ] Fix 2: Eager Prisma init + `connectionTimeoutMillis: 5000`
-- [ ] Fix 3: Graceful shutdown handlers (SIGTERM/SIGINT)
-- [ ] Fix 4: Remove post-deploy `docker restart coolify-proxy` hook (no longer needed)
+- [ ] Fix 4: Confirm the Coolify **Post Deployment Command** field is empty (no `docker restart coolify-proxy`). The field has not been inspected; production does not restart the proxy on deploy (`coolify-proxy` has been running since 2026-10-28), but the repo cannot show the setting.
+
+Deploy downtime is now tracked in #785; see `docs/COOLIFY-DEPLOYMENT.md`, "Deploy outage and policy".
 
 ## Files Changed
 
 | File | Change | Status |
 |------|--------|--------|
 | `docker-compose.yml` | Add `traefik.docker.network=coolify` to 3 services | Done (PR #152) |
-| `apps/api/src/routes/health.ts` | Add DB check with `SELECT 1` | Pending |
-| `apps/api/src/index.ts` | Eager DB init + graceful shutdown handlers | Pending |
-| `packages/database/src/index.ts` | Add `connectDatabase()`, `connectionTimeoutMillis` | Pending |
-| Coolify UI | Remove post-deploy Traefik restart hook | Pending |
+| `apps/api/src/routes/health.ts` | Add DB check with `SELECT 1` | Done |
+| `apps/api/src/index.ts` | Eager DB init + graceful shutdown handlers | Done |
+| `packages/database/src/index.ts` | Add `connectDatabase()`, `connectionTimeoutMillis` | Done |
+| Coolify UI | Remove post-deploy Traefik restart hook | Pending: field not inspected; production does not restart the proxy |
 
 ## Testing
 

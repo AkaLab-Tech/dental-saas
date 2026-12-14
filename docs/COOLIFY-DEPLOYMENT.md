@@ -395,23 +395,30 @@ curl -I https://your-domain.com
 
 ## Post-Deployment Configuration
 
-### ⚠️ REQUIRED: Configure Post-Deployment Hook
+### Deploy outage and policy
 
-**Important:** After initial deployment, you MUST configure a post-deployment hook to prevent gateway timeout issues. Traefik (Coolify's reverse proxy) may not reload routes automatically after container replacements.
+Coolify does not support rolling updates for Docker Compose applications, so every deploy stops the old API container before the new one is ready. Production does not restart `coolify-proxy` on deploy (it has been running since 2026-10-28), and `docs/GATEWAY-TIMEOUT-FIX.md` argues a restart only adds downtime. The content of the **Post Deployment Command** field in Coolify has not been inspected; the recommendation is to leave it empty.
 
-**Steps to configure:**
+Measured on production on 2026-12-14 (three deploys):
 
-1. Go to **Coolify UI → Applications → [Your App]**
-2. Navigate to **Advanced → Deployment**
-3. In **Post Deployment Command**, enter:
-   ```
-   docker restart coolify-proxy
-   ```
-4. Click **Save**
+| Deploy | API SIGTERM | New API container runs | API listening | Total |
+|---|---|---|---|---|
+| #781 | 15:59:56.6 | 16:00:46 | 16:01:06.4 | 70 s |
+| #784 | 16:48:07.6 | 16:48:53 | 16:48:59.2 | 52 s |
+| #786 | 17:53:12.6 | 17:53:28 | 17:53:33.8 | 21 s |
 
-This ensures the proxy reloads its routing configuration after every deployment, preventing gateway timeout issues.
+Causes observed:
 
-> **Why is this needed?** When Docker Compose recreates containers during deployment, they get new internal IPs. Traefik may cache the old IPs, causing 504 Gateway Timeout errors until manually restarted. The post-deployment hook automates this restart.
+- `db-backup` probably ignored its stop signal (inherited SIGINT): dockerd logged "failed to exit within 30s of signal 2" once in each of the three deploys. The log lines carry container ids, not names, so the identification rests on signal 2 plus a local reproduction (SIGINT: 12.1 s with `docker stop -t 12`, exit 137; SIGTERM: 0.1 s, exit 143). Addressed with `stop_signal: SIGTERM`.
+- Every service is recreated on a deploy, Postgres and Redis included.
+- The Redis healthcheck had no `start_period`, so its first probe ran 10 s after start; the API waits for it.
+- API start-up itself took about 6 s (20 s in the first deploy).
+
+Estimate, not a measurement: with the fixes the API outage should be 12 to 15 s normally and up to about 25 s when the host is busy.
+
+Policy (product lead): auto-deploy stays on and merges can happen at any time of day, except around 06:00 UTC (daily backup).
+
+The `start_interval` on the api, web and app healthchecks is a hypothesis: the proxy routes only to healthy containers, which would explain why the app and the landing page recovered after the API. It is not confirmed.
 
 ---
 
