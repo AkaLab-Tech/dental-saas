@@ -19,9 +19,10 @@ import { UsersPage } from './UsersPage'
 // the page against the actual role table, not against a stub that agrees with
 // it. Only the HTTP layer is mocked.
 //
-// NOT covered, on purpose: the action menu on an OWNER row. What it offers
-// there does not match what the API allows, so a test for that menu would pin
-// a defect as the expected behaviour; it is tracked separately.
+// Task #778: the action menu follows the API's role hierarchy. A non-OWNER
+// actor (the active PIN profile, else the login) gets it only on rows of a
+// strictly lower role, so never on ADMIN or OWNER rows, their own included. An
+// OWNER keeps it on every other row, OWNER rows included.
 
 const api = vi.hoisted(() => ({
   listUsers: vi.fn(),
@@ -157,6 +158,58 @@ describe('UsersPage — permission gating against the real RBAC table', () => {
 
     expect(screen.queryByRole('button', { name: 'Nuevo Usuario' })).not.toBeInTheDocument()
     expect(within(rowFor(/Pedro Perfil/)).queryByRole('button')).not.toBeInTheDocument()
+  })
+})
+
+describe('UsersPage — action menu follows the role hierarchy (#778)', () => {
+  const owner = makeUser({ id: 'u-owner', firstName: 'Olga', lastName: 'Owner', role: 'OWNER', email: 'olga@clinic.test' })
+  const otherAdmin = makeUser({ id: 'u-admin2', firstName: 'Adan', lastName: 'Otro', role: 'ADMIN', email: 'adan@clinic.test' })
+  const otherOwner = makeUser({ id: 'u-owner2', firstName: 'Omar', lastName: 'Owner', role: 'OWNER', email: 'omar@clinic.test' })
+  const clinicAdmin = makeUser({ id: 'u-ca', firstName: 'Clara', lastName: 'Clinica', role: 'CLINIC_ADMIN', email: 'clara@clinic.test' })
+  const doctor = makeUser({ id: 'u-doc', firstName: 'Diego', lastName: 'Doctor', role: 'DOCTOR', email: 'diego@clinic.test' })
+
+  beforeEach(() => {
+    api.listUsers.mockResolvedValue([me, owner, otherAdmin, otherOwner, clinicAdmin, doctor, staff])
+  })
+
+  async function expectAdminMenus() {
+    await screen.findByRole('row', { name: /Sara Staff/ })
+    for (const name of [/Ada Admin/, /Olga Owner/, /Adan Otro/, /Omar Owner/]) {
+      expect(within(rowFor(name)).queryByRole('button')).not.toBeInTheDocument()
+    }
+    for (const name of [/Clara Clinica/, /Diego Doctor/, /Sara Staff/]) {
+      expect(within(rowFor(name)).getByRole('button')).toBeInTheDocument()
+    }
+  }
+
+  it('ADMIN signed in directly: no menu on ADMIN or OWNER rows, own row included; menu on lower roles', async () => {
+    render(<UsersPage />)
+
+    await expectAdminMenus()
+  })
+
+  it('ADMIN PIN profile on an OWNER login: no menu on ADMIN or OWNER rows, including its own person; menu on lower roles', async () => {
+    signInAs(UserRole.OWNER, 'u-owner')
+    useLockStore.setState({
+      activeUser: { id: 'u-me', firstName: 'Ada', lastName: 'Admin', role: 'ADMIN', hasPinSet: true } as never,
+    })
+    render(<UsersPage />)
+
+    await expectAdminMenus()
+  })
+
+  it('OWNER: role options on ADMIN rows and on another OWNER row, but no menu on their own row', async () => {
+    signInAs(UserRole.OWNER, 'u-owner')
+    render(<UsersPage />)
+    await screen.findByRole('row', { name: /Sara Staff/ })
+
+    expect(within(rowFor(/Olga Owner/)).queryByRole('button')).not.toBeInTheDocument()
+
+    openMenu(/Adan Otro/)
+    expect(screen.getAllByRole('button', { name: /^Cambiar rol:/ }).length).toBeGreaterThan(0)
+
+    openMenu(/Omar Owner/)
+    expect(screen.getAllByRole('button', { name: /^Cambiar rol:/ }).length).toBeGreaterThan(0)
   })
 })
 
