@@ -11,6 +11,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SHOTS = path.resolve(__dirname, '../../../.task-log/screenshots')
 
 /**
+ * NOTE (#726): the cost field is now <input type="text" inputMode="decimal">.
+ * The number-input mechanism described below is the history of #713; the
+ * mechanism assertions in the tests check the text-input state instead, and
+ * the behaviour assertions (refused, no clearing request, deliberate clear
+ * still saves null) are unchanged.
+ *
  * An appointment cost must not be cleared by a figure the browser cannot
  * parse (task #713, G6).
  *
@@ -205,9 +211,12 @@ test.describe('Appointment cost is not cleared by an unparseable figure (#713)',
     // badInput is false, which is a different (benign) state this guard must
     // not be judged on.
     expect(displayed).toBe(UNPARSEABLE)
-    expect(measured.type).toBe('number')
-    expect(measured.domValue).toBe('')
-    expect(measured.badInput).toBe(true)
+    // Since #726 the field is a text input: the browser keeps the text as typed
+    // and never sanitizes it to '' (no badInput), so the refusal below comes
+    // from the form's own reading of the text.
+    expect(measured.type).toBe('text')
+    expect(measured.domValue).toBe(UNPARSEABLE)
+    expect(measured.badInput).toBe(false)
 
     // ---------------------------------------------------------------- save
     const puts: Request[] = []
@@ -324,8 +333,13 @@ test.describe('Appointment cost is not cleared by an unparseable figure (#713)',
       value: (el as HTMLInputElement).value,
       badInput: (el as HTMLInputElement).validity.badInput,
     }))
-    expect(armed).toEqual({ value: '', badInput: true })
+    // A text input keeps the typed text (#726); it has no badInput state.
+    expect(armed).toEqual({ value: UNPARSEABLE, badInput: false })
+    // A text input is read when the form is submitted, not on each keystroke
+    // (#726), so the refusal is armed by pressing Save once.
+    await dialog.getByRole('button', { name: /guardar cambios/i }).click()
     await expect(costError).toBeVisible()
+    await expect(dialog).toBeVisible()
     await page.screenshot({ path: `${SHOTS}/713-04-g7-armed.png`, fullPage: true })
 
     // 2. Backspace once: the box is now genuinely empty.

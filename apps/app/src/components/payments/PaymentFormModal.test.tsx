@@ -47,11 +47,17 @@ describe('PaymentFormModal', () => {
       expect(screen.getByText('Máximo: USD 150.00')).toBeInTheDocument()
     })
 
-    it('sets the native max attribute on the amount input', () => {
-      renderModal({ maxAmount: 150 })
+    it('has no native max attribute (the cap lives in the schema); an amount above it is refused with no submit', async () => {
+      const { onSubmit } = renderModal({ maxAmount: 150 })
 
-      const amountInput = screen.getByLabelText(/monto/i)
-      expect(amountInput).toHaveAttribute('max', '150')
+      expect(screen.getByLabelText(/monto/i)).not.toHaveAttribute('max')
+
+      await fillAndSubmit('150,01')
+
+      await waitFor(() => {
+        expect(screen.getByText('El monto no puede exceder 150')).toBeInTheDocument()
+      })
+      expect(onSubmit).not.toHaveBeenCalled()
     })
 
     it('rejects an amount above maxAmount with a validation error and does not submit', async () => {
@@ -116,6 +122,58 @@ describe('PaymentFormModal', () => {
 
       await waitFor(() => {
         expect(screen.getByText('El monto debe ser mayor a 0')).toBeInTheDocument()
+      })
+      expect(onSubmit).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('typed figures are read the es-UY way (#726)', () => {
+    it.each([
+      ['1500', 1500],
+      ['1500.50', 1500.5],
+      ['1.500,00', 1500],
+      ['2.000', 2000],
+    ])('typed %j submits amount %d', async (typed, expected) => {
+      const { onSubmit } = renderModal()
+
+      await fillAndSubmit(typed)
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+      expect(onSubmit.mock.calls[0][0].amount).toBe(expected)
+    })
+
+    it('opens with an empty amount, and leaving it empty is refused with no submit', async () => {
+      const { onSubmit } = renderModal()
+
+      expect((screen.getByLabelText(/monto/i) as HTMLInputElement).value).toBe('')
+      fireEvent.click(screen.getByRole('button', { name: /guardar/i }))
+
+      await waitFor(() => {
+        expect(screen.getByText('El monto debe ser mayor a 0')).toBeInTheDocument()
+      })
+      expect(onSubmit).not.toHaveBeenCalled()
+    })
+
+    it('an amount emptied after typing is refused with no submit', async () => {
+      const { onSubmit } = renderModal()
+
+      fireEvent.change(screen.getByLabelText(/monto/i), { target: { value: '100' } })
+      fireEvent.change(screen.getByLabelText(/monto/i), { target: { value: '' } })
+      fireEvent.click(screen.getByRole('button', { name: /guardar/i }))
+
+      await waitFor(() => {
+        expect(screen.getByText('El monto debe ser mayor a 0')).toBeInTheDocument()
+      })
+      expect(onSubmit).not.toHaveBeenCalled()
+    })
+
+    it.each(['1,500', '-5', 'abc'])('unreadable %j is refused with the message and no submit', async (typed) => {
+      const { onSubmit } = renderModal()
+
+      await fillAndSubmit(typed)
+
+      await waitFor(() => {
+        expect(screen.getByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
       })
       expect(onSubmit).not.toHaveBeenCalled()
     })

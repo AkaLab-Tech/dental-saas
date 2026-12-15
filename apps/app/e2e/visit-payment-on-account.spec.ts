@@ -84,7 +84,10 @@ test('visit payment on account: form hint, patient header and budget card', asyn
   const row = dialog.locator('label').filter({ hasText: `Segunda fase ${tag}` })
   await expect(row).toBeVisible()
   await row.getByRole('checkbox').check()
-  await dialog.locator('input[type="number"][placeholder="0.00"]').last().fill('300')
+  await dialog
+    .locator('label', { hasText: /^Monto abonado \(\$\)$/ })
+    .locator('xpath=following-sibling::input[1]')
+    .fill('300')
   const hint = dialog.getByTestId('paid-on-account-of-budget-hint')
   await expect(hint).toBeVisible()
   await expect(dialog.getByRole('alert').filter({ hasText: /sin cargo|sin cobro/i })).toHaveCount(0)

@@ -230,6 +230,7 @@
     }
   },
   "common": {
+    "moneyInvalid": "The amount is not a valid number. Type it as 1500, 1.500 or 1.500,50.",
     "loading": "Loading...",
     "save": "Save",
     "cancel": "Cancel",
@@ -422,7 +423,6 @@
       "paidAmount": "Amount paid",
       "paidAmountHint": "Charged on this appointment and applied to its cost first; only what exceeds that cost goes to the patient's remaining balance.",
       "paidWithoutChargeWarning": "This visit has no charge of its own, so this amount stays as credit for the patient and does not pay for this visit. If the work was done today, link it below and mark it as executed.",
-      "costInvalid": "The amount is not a valid number. Type it without thousands separators (for example 1500 or 1500.50).",
       "costRecordedHint": "This charge was recorded earlier and still bills.",
       "costWorkHint": "Work is billed by its budget items.",
       "alreadyPaidHint": "To reverse the payment, delete the corresponding entry from the payments section.",

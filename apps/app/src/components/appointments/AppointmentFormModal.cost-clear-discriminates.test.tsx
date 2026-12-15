@@ -8,20 +8,16 @@ import type { Appointment } from '../../lib/appointment-api'
 
 /**
  * Task #713: a stored cost of 1500 went to empty with no trace. The clearing
- * has one exit (`handleFormSubmit`'s `cost: data.cost ? ... : null`), and it
- * must discriminate three cases that all arrive at the cost input as an empty
- * `value`:
+ * has one exit (`handleFormSubmit`'s null for an emptied cost on edit), and it
+ * must discriminate three cases:
  *   G1 the field was never touched -> the stored figure is submitted;
  *   G2 the operator emptied it     -> `cost: null`, the deliberate clear (#685);
- *   G3 the input holds text the browser cannot parse as a number at all, so it
- *      sanitized the value away (`validity.badInput`, e.g. a lone "-", or a
- *      lone "," in an es-* locale) -> the submit is refused.
+ *   G3 the field holds text that is not a readable figure (`-`, `,`, `1,500`)
+ *      -> the submit is refused and `common.moneyInvalid` is shown.
  *
- * jsdom implements neither the number input's value-sanitization algorithm nor
- * `badInput`, so G3 stubs `validity` on the input. That is why G6
- * (apps/app/e2e/appointment-cost-clear.spec.ts) exists: only real Chromium can
- * establish that the browser step happens at all. G3 only establishes that the
- * component reacts correctly when it does.
+ * Since #726 the cost is a plain text input read by parseMoneyInput, so the
+ * browser no longer sanitizes the value away and these cases are driven with
+ * the real typed text instead of a stubbed `validity.badInput`.
  *
  * Assertions are on the submitted `cost`, never on `updatedAt`:
  * `recalculatePaidStatus` moves `updatedAt` on rows no human touched.
@@ -155,24 +151,11 @@ async function openEdit(appointment: Appointment) {
 function getCostInput() {
   const container = screen.getByText('Cobro de la consulta ($)').parentElement
   if (!container) throw new Error('No cost container found')
-  return within(container).getByRole('spinbutton') as HTMLInputElement
+  return within(container).getByRole('textbox') as HTMLInputElement
 }
 
 function save() {
   fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }))
-}
-
-/**
- * Makes the input report what a real browser reports for text it cannot parse
- * as a number at all — a lone "-", or a lone "," in an es-* locale: the value
- * is sanitized away and `badInput` goes true. An es-UY "1.500,00" is NOT this
- * case; it sanitizes to 1.5 with `badInput` false (the separate defect #726).
- */
-function stubBadInput(input: HTMLInputElement) {
-  Object.defineProperty(input, 'validity', {
-    configurable: true,
-    value: { badInput: true, valid: false },
-  })
 }
 
 describe('AppointmentFormModal — an empty cost field means three different things (#713)', () => {
@@ -206,45 +189,53 @@ describe('AppointmentFormModal — an empty cost field means three different thi
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ cost: null })
   })
 
-  it('G3. a value the browser could not parse is refused, not submitted as a clear', async () => {
-    const { onSubmit } = await openEdit(makeAppointment({ cost: 1500 }))
+  it.each(['-', ',', '1,500'])(
+    'G3. unreadable text %j is refused: no submit, no cost null, the message shows',
+    async (typed) => {
+      const { onSubmit } = await openEdit(makeAppointment({ cost: 1500 }))
 
-    const input = getCostInput()
-    stubBadInput(input)
-    // What a real number input does with text it cannot parse at all (a lone
-    // "-"): the DOM value is '' while the operator still sees what she typed
-    // on screen.
-    fireEvent.change(input, { target: { value: '' } })
+      fireEvent.change(getCostInput(), { target: { value: typed } })
+      save()
 
-    save()
-
-    // The payload assertion comes first on purpose: it is the defect itself,
-    // and an assertion placed after a failing one is never reached. The wait
-    // gives the async resolver + handleSubmit room to call onSubmit if it is
-    // going to.
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(onSubmit).not.toHaveBeenCalled()
-    expect(screen.getByText(i18n.t('appointments.form.costInvalid'))).toBeInTheDocument()
-  })
+      // The message is the vacuity check: the submit was attempted and refused.
+      expect(await screen.findByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(onSubmit).not.toHaveBeenCalled()
+    }
+  )
 
   it('G3b. the refusal lifts once the figure parses: the corrected value submits', async () => {
     const { onSubmit } = await openEdit(makeAppointment({ cost: 1500 }))
 
     const input = getCostInput()
-    stubBadInput(input)
-    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.change(input, { target: { value: '-' } })
     save()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await screen.findByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
 
-    Object.defineProperty(input, 'validity', {
-      configurable: true,
-      value: { badInput: false, valid: true },
-    })
-    fireEvent.change(input, { target: { value: '1500' } })
+    fireEvent.change(input, { target: { value: '1.500,00' } })
     save()
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ cost: 1500 })
+    expect(onSubmit.mock.calls[0][0].cost).not.toBeNull()
+  })
+
+  it('typed es-UY and plain figures reach onSubmit as the right numbers', async () => {
+    const sent: unknown[] = []
+    for (const [typed, expected] of [
+      ['1500', 1500],
+      ['1500.50', 1500.5],
+      ['1.500,00', 1500],
+    ] as const) {
+      const { onSubmit, unmount } = await openEdit(makeAppointment({ cost: 900 }))
+      fireEvent.change(getCostInput(), { target: { value: typed } })
+      save()
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+      expect(onSubmit.mock.calls[0][0].cost, `typed ${typed}`).toBe(expected)
+      sent.push(onSubmit.mock.calls[0][0].cost)
+      unmount()
+    }
+    expect(sent).toEqual([1500, 1500.5, 1500])
   })
 })

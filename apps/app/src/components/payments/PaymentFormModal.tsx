@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next'
 import type { CreatePaymentData } from '@/lib/payment-api'
 import { listBudgetsByPatient, type Budget } from '@/lib/budget-api'
 import { formatDateForInput, formatShortDate } from '@/lib/format'
+import { moneySchema, parseMoneyInput } from '@/lib/money-input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 
 // ============================================================================
 // Validation Schema
@@ -26,12 +28,18 @@ function isReservableBudget(budget: Budget, patientId: string): boolean {
 function createPaymentSchema(
   maxAmount?: number,
   reservableBudgetIds: string[] = [],
-  budgetMessage = 'Presupuesto no disponible'
+  budgetMessage = 'Presupuesto no disponible',
+  moneyInvalidMessage = 'El monto no es un número válido'
 ) {
-  let amount = z.coerce.number().min(0.01, 'El monto debe ser mayor a 0')
-  if (maxAmount !== undefined) {
-    amount = amount.max(maxAmount, `El monto no puede exceder ${maxAmount}`)
-  }
+  const amount = moneySchema({
+    invalidMessage: moneyInvalidMessage,
+    min: 0.01,
+    minMessage: 'El monto debe ser mayor a 0',
+    ...(maxAmount !== undefined && {
+      max: maxAmount,
+      maxMessage: `El monto no puede exceder ${maxAmount}`,
+    }),
+  })
   return z.object({
     amount,
     date: z.string().min(1, 'La fecha es requerida'),
@@ -137,11 +145,12 @@ export function PaymentFormModal({
       createPaymentSchema(
         maxAmount,
         budgets.map((b) => b.id),
-        t('payments.form.budgetNotOpen')
+        t('payments.form.budgetNotOpen'),
+        t('common.moneyInvalid')
       )
     ),
     defaultValues: {
-      amount: 0,
+      amount: '',
       date: formatDateForInput(new Date()),
       note: '',
       budgetId: '',
@@ -151,7 +160,7 @@ export function PaymentFormModal({
   useEffect(() => {
     if (isOpen) {
       reset({
-        amount: 0,
+        amount: '',
         date: formatDateForInput(new Date()),
         note: '',
         budgetId: '',
@@ -160,8 +169,11 @@ export function PaymentFormModal({
   }, [isOpen, reset])
 
   const handleFormSubmit = async (data: PaymentFormData) => {
+    // The schema already refused anything but an ok figure.
+    const parsed = parseMoneyInput(data.amount)
+    const amountValue = parsed.kind === 'ok' ? parsed.value : 0
     const ok = await onSubmit({
-      amount: data.amount,
+      amount: amountValue,
       date: data.date,
       note: data.note || undefined,
       budgetId: data.budgetId || undefined,
@@ -236,13 +248,9 @@ export function PaymentFormModal({
                   <label htmlFor="payment-amount" className="block text-sm font-medium text-gray-700 mb-1">
                     {t('payments.form.amount')} <span className="text-red-500">*</span>
                   </label>
-                  <input
+                  <MoneyInput
                     {...register('amount')}
-                    type="number"
                     id="payment-amount"
-                    min="0.01"
-                    {...(maxAmount !== undefined ? { max: maxAmount } : {})}
-                    step="0.01"
                     placeholder="0.00"
                     className={`w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${
                       errors.amount ? 'border-red-300' : 'border-gray-300'

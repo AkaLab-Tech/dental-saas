@@ -230,6 +230,7 @@
     }
   },
   "common": {
+    "moneyInvalid": "El monto no es un número válido. Escribilo como 1500, 1.500 o 1.500,50.",
     "loading": "Cargando...",
     "save": "Guardar",
     "cancel": "Cancelar",
@@ -422,7 +423,6 @@
       "paidAmount": "Monto abonado",
       "paidAmountHint": "Se cobra en esta cita y cubre primero su costo; solo lo que exceda ese costo pasa al saldo restante del paciente.",
       "paidWithoutChargeWarning": "Esta cita no tiene un cobro propio, así que este monto queda como saldo a favor del paciente y no paga esta visita. Si el trabajo se hizo hoy, asocialo más abajo y marcalo como ejecutado.",
-      "costInvalid": "El monto no es un número válido. Escribilo sin puntos ni comas de miles (por ejemplo 1500 o 1500.50).",
       "costRecordedHint": "Este cobro se registró antes y se sigue facturando.",
       "costWorkHint": "El trabajo se factura por sus ítems de presupuesto.",
       "alreadyPaidHint": "Para revertir el pago, elimine la entrega correspondiente desde la sección de pagos.",

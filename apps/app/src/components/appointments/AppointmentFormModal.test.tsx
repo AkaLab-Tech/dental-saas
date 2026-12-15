@@ -992,7 +992,7 @@ function getPaidAmountInput() {
   const label = screen.getByText(PAID_AMOUNT_LABEL)
   const container = label.parentElement
   if (!container) throw new Error('No paidAmount container found')
-  return within(container).getByRole('spinbutton')
+  return within(container).getByRole('textbox')
 }
 
 describe('AppointmentFormModal — paidAmount input (task #373)', () => {
@@ -1002,6 +1002,34 @@ describe('AppointmentFormModal — paidAmount input (task #373)', () => {
     getPatientsMock.mockResolvedValue([mockPatientRecord])
     listBudgetsByPatientMock.mockResolvedValue({ data: [], total: 0 })
     getAppointmentBudgetItemsMock.mockResolvedValue([])
+  })
+
+  it.each([
+    ['1500', 1500],
+    ['1500.50', 1500.5],
+    ['1.500,00', 1500],
+  ])('a typed paid amount %j is submitted as %d (#726)', async (typed, expected) => {
+    const { onSubmit } = renderModal()
+    await waitForOptionsLoaded()
+    fireEvent.click(screen.getByRole('button', { name: 'Select Ana' }))
+    await selectDoctor()
+    fireEvent.change(getPaidAmountInput(), { target: { value: typed } })
+    fireEvent.click(screen.getByRole('button', { name: /crear cita/i }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect((onSubmit.mock.calls[0][0] as { paidAmount?: unknown }).paidAmount).toBe(expected)
+  })
+
+  it('an unreadable paid amount is refused with the message and no submit (#726)', async () => {
+    const { onSubmit } = renderModal()
+    await waitForOptionsLoaded()
+    fireEvent.click(screen.getByRole('button', { name: 'Select Ana' }))
+    await selectDoctor()
+    fireEvent.change(getPaidAmountInput(), { target: { value: '1,500' } })
+    fireEvent.click(screen.getByRole('button', { name: /crear cita/i }))
+
+    expect(await screen.findByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('is empty and enabled when creating a new appointment', async () => {
@@ -1987,7 +2015,7 @@ describe('AppointmentFormModal — cost submit shape (task #588)', () => {
   function getCostInput() {
     const container = screen.getByText(COST_LABEL).parentElement
     if (!container) throw new Error('No cost container found')
-    return within(container).getByRole('spinbutton') as HTMLInputElement
+    return within(container).getByRole('textbox') as HTMLInputElement
   }
 
   async function submitEdit(appointmentOverrides: Parameters<typeof makeAppointment>[0], typed?: string) {
@@ -2016,6 +2044,26 @@ describe('AppointmentFormModal — cost submit shape (task #588)', () => {
   it('editing, a typed amount: cost is that number', async () => {
     const payload = await submitEdit({ cost: 500 }, '175.5')
     expect(payload.cost).toBe(175.5)
+  })
+
+  it('editing, typed 1500: cost is 1500', async () => {
+    const payload = await submitEdit({ cost: 500 }, '1500')
+    expect(payload.cost).toBe(1500)
+  })
+
+  it('editing, typed 1500.50: cost is 1500.5', async () => {
+    const payload = await submitEdit({ cost: 500 }, '1500.50')
+    expect(payload.cost).toBe(1500.5)
+  })
+
+  it('editing, typed es-UY 1.500,00: cost is 1500, not 1.5 (#726)', async () => {
+    const payload = await submitEdit({ cost: 500 }, '1.500,00')
+    expect(payload.cost).toBe(1500)
+  })
+
+  it('editing, untouched: the stored figure is re-sent (prefill round-trip)', async () => {
+    const payload = await submitEdit({ cost: 1500.5 })
+    expect(payload.cost).toBe(1500.5)
   })
 
   it('editing an appointment that never had a cost and leaving it empty: sends null (nothing to keep)', async () => {
@@ -2065,7 +2113,7 @@ describe('AppointmentFormModal — cost input retired for a visit with work (#62
   const queryCostInput = () => {
     const label = screen.queryByText(COST_LABEL)
     return label?.parentElement
-      ? (within(label.parentElement).queryByRole('spinbutton') as HTMLInputElement | null)
+      ? (within(label.parentElement).queryByRole('textbox') as HTMLInputElement | null)
       : null
   }
   const getCostInput = () => {
