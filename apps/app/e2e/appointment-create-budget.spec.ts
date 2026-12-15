@@ -73,7 +73,7 @@ test.describe('Appointment form: create a budget when the patient has none (#628
     // Preset to APPROVED (the only status whose items the picker offers).
     await expect(budgetForm.locator('select')).toHaveValue('APPROVED')
     await budgetForm.getByPlaceholder('Ej: Extracción molar superior').fill(itemDescription)
-    await budgetForm.locator('input[type="number"]').last().fill('150')
+    await budgetForm.locator('input[name="items.0.unitPrice"]').fill('150')
     await page.screenshot({ path: path.join(SHOTS, 'appointment-create-budget-2-nested-form.png') })
 
     await budgetForm.getByRole('button', { name: 'Guardar' }).click()

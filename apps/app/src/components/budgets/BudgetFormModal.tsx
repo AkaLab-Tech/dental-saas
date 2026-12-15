@@ -1,4 +1,4 @@
-import { useEffect, useCallback } from 'react'
+import { useEffect, useCallback, useMemo } from 'react'
 import { useForm, useFieldArray } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -8,27 +8,31 @@ import type { BudgetStatus, CreateBudgetData } from '@/lib/budget-api'
 import { USER_SETTABLE_BUDGET_STATUSES } from '@/lib/budget-api'
 import { useAuthStore } from '@/stores/auth.store'
 import { formatCurrency } from '@/lib/format'
+import { moneySchema, moneyValueOrZero } from '@/lib/money-input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 
 // ============================================================================
 // Validation Schema
 // ============================================================================
 
-const budgetItemSchema = z.object({
-  description: z.string().min(1, 'descriptionRequired'),
-  toothNumber: z.string().max(5).optional(),
-  quantity: z.coerce.number().int().min(1, 'quantityInvalid'),
-  unitPrice: z.coerce.number().min(0, 'unitPriceInvalid'),
-  notes: z.string().max(2000).optional(),
-})
+function createBudgetFormSchema(moneyInvalidMessage: string) {
+  const budgetItemSchema = z.object({
+    description: z.string().min(1, 'descriptionRequired'),
+    toothNumber: z.string().max(5).optional(),
+    quantity: z.coerce.number().int().min(1, 'quantityInvalid'),
+    unitPrice: moneySchema({ invalidMessage: moneyInvalidMessage, min: 0 }),
+    notes: z.string().max(2000).optional(),
+  })
 
-const budgetFormSchema = z.object({
-  notes: z.string().max(2000).optional(),
-  validUntil: z.string().optional(),
-  status: z.enum(USER_SETTABLE_BUDGET_STATUSES),
-  items: z.array(budgetItemSchema).min(1, 'minOneItem'),
-})
+  return z.object({
+    notes: z.string().max(2000).optional(),
+    validUntil: z.string().optional(),
+    status: z.enum(USER_SETTABLE_BUDGET_STATUSES),
+    items: z.array(budgetItemSchema).min(1, 'minOneItem'),
+  })
+}
 
-type BudgetFormData = z.infer<typeof budgetFormSchema>
+type BudgetFormData = z.infer<ReturnType<typeof createBudgetFormSchema>>
 
 // ============================================================================
 // Props
@@ -44,7 +48,7 @@ interface BudgetFormModalProps {
   defaultStatus?: BudgetFormData['status']
 }
 
-const EMPTY_ITEM = { description: '', toothNumber: '', quantity: 1, unitPrice: 0, notes: '' }
+const EMPTY_ITEM = { description: '', toothNumber: '', quantity: 1, unitPrice: '0', notes: '' }
 
 export function BudgetFormModal({
   isOpen,
@@ -56,6 +60,11 @@ export function BudgetFormModal({
 }: BudgetFormModalProps) {
   const { t } = useTranslation()
   const currency = useAuthStore((s) => s.user?.tenant?.currency) || 'USD'
+
+  const budgetFormSchema = useMemo(
+    () => createBudgetFormSchema(t('common.moneyInvalid')),
+    [t]
+  )
 
   const {
     register,
@@ -87,7 +96,7 @@ export function BudgetFormModal({
   const watchedItems = watch('items')
   const total = (watchedItems || []).reduce((sum, item) => {
     const qty = Number(item.quantity) || 0
-    const price = Number(item.unitPrice) || 0
+    const price = moneyValueOrZero(item.unitPrice)
     return sum + qty * price
   }, 0)
 
@@ -116,7 +125,8 @@ export function BudgetFormModal({
         description: item.description,
         toothNumber: item.toothNumber?.trim() ? item.toothNumber.trim() : null,
         quantity: item.quantity,
-        unitPrice: item.unitPrice,
+        // The schema already refused anything but an ok figure.
+        unitPrice: moneyValueOrZero(item.unitPrice),
         notes: item.notes?.trim() ? item.notes.trim() : null,
         order: idx,
       })),
@@ -241,7 +251,7 @@ export function BudgetFormModal({
                   {fields.map((field, index) => {
                     const itemErrors = errors.items?.[index]
                     const qty = Number(watchedItems?.[index]?.quantity) || 0
-                    const price = Number(watchedItems?.[index]?.unitPrice) || 0
+                    const price = moneyValueOrZero(watchedItems?.[index]?.unitPrice)
                     const lineTotal = qty * price
                     return (
                       <div
@@ -300,16 +310,14 @@ export function BudgetFormModal({
                             <label className="block text-xs font-medium text-gray-600 mb-1">
                               {t('budgets.items.unitPrice')}
                             </label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="0.01"
+                            <MoneyInput
+                              aria-label={t('budgets.items.unitPrice')}
                               {...register(`items.${index}.unitPrice`)}
                               className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                             />
                             {itemErrors?.unitPrice && (
                               <p className="text-xs text-red-600 mt-1">
-                                {translateItemError(itemErrors.unitPrice.message)}
+                                {itemErrors.unitPrice.message}
                               </p>
                             )}
                           </div>

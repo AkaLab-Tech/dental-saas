@@ -78,3 +78,9 @@ export function moneySchema({
     }
   })
 }
+
+/** Display-only: the figure a live total should show; never use on submit paths. */
+export function moneyValueOrZero(raw: string | null | undefined): number {
+  const parsed = parseMoneyInput(raw)
+  return parsed.kind === 'ok' ? parsed.value : 0
+}

@@ -34,6 +34,8 @@ import { useBudgetsStore } from '@/stores/budgets.store'
 import { usePermissions } from '@/hooks/usePermissions'
 import { useAuthStore } from '@/stores/auth.store'
 import { formatCurrency } from '@/lib/format'
+import { parseMoneyInput } from '@/lib/money-input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { Can } from '@/components/auth'
 import { BudgetPaymentsTable } from '@/components/budgets/BudgetPaymentsTable'
@@ -46,11 +48,14 @@ const STATUS_STYLES: Record<BudgetStatus, string> = {
   CANCELLED: 'bg-red-100 text-red-700 border-red-200',
 }
 
-const EMPTY_ITEM_INPUT: BudgetItemInput = {
+// The price stays the typed text until save, so the es-UY reading happens once, in parseMoneyInput.
+type ItemDraftInput = Omit<BudgetItemInput, 'unitPrice'> & { unitPrice: string }
+
+const EMPTY_ITEM_INPUT: ItemDraftInput = {
   description: '',
   toothNumber: '',
   quantity: 1,
-  unitPrice: 0,
+  unitPrice: '0',
 }
 
 export default function BudgetDetailPage() {
@@ -78,13 +83,14 @@ export default function BudgetDetailPage() {
   const [isSavingMetadata, setIsSavingMetadata] = useState(false)
 
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
-  const [itemDraft, setItemDraft] = useState<BudgetItemInput & { status?: BudgetItemStatus } | null>(
+  const [itemDraft, setItemDraft] = useState<ItemDraftInput & { status?: BudgetItemStatus } | null>(
     null
   )
-  const [newItemDraft, setNewItemDraft] = useState<BudgetItemInput>(EMPTY_ITEM_INPUT)
+  const [newItemDraft, setNewItemDraft] = useState<ItemDraftInput>(EMPTY_ITEM_INPUT)
   const [showAddItem, setShowAddItem] = useState(false)
   const [itemToDelete, setItemToDelete] = useState<BudgetItem | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [invalidPriceField, setInvalidPriceField] = useState<'edit' | 'new' | null>(null)
   const [actionLoading, setActionLoading] = useState(false)
 
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false)
@@ -168,7 +174,7 @@ export default function BudgetDetailPage() {
       description: item.description,
       toothNumber: item.toothNumber ?? '',
       quantity: item.quantity,
-      unitPrice: Number(item.unitPrice),
+      unitPrice: String(Number(item.unitPrice)),
       status: item.status,
     })
   }
@@ -180,14 +186,21 @@ export default function BudgetDetailPage() {
 
   const handleSaveItem = async () => {
     if (!editingItemId || !itemDraft) return
+    const price = parseMoneyInput(itemDraft.unitPrice)
+    if (price.kind !== 'ok') {
+      setActionError(t('common.moneyInvalid'))
+      setInvalidPriceField('edit')
+      return
+    }
     setActionLoading(true)
     setActionError(null)
+    setInvalidPriceField(null)
     try {
       await updateItem(budgetId, editingItemId, {
         description: itemDraft.description,
         toothNumber: itemDraft.toothNumber?.trim() ? itemDraft.toothNumber.trim() : null,
         quantity: Number(itemDraft.quantity),
-        unitPrice: Number(itemDraft.unitPrice),
+        unitPrice: price.value,
         status: itemDraft.status,
       })
       cancelEditItem()
@@ -204,14 +217,21 @@ export default function BudgetDetailPage() {
   }
 
   const handleAddItem = async () => {
+    const price = parseMoneyInput(newItemDraft.unitPrice)
+    if (price.kind !== 'ok') {
+      setActionError(t('common.moneyInvalid'))
+      setInvalidPriceField('new')
+      return
+    }
     setActionLoading(true)
     setActionError(null)
+    setInvalidPriceField(null)
     try {
       await addItem(budgetId, {
         description: newItemDraft.description,
         toothNumber: newItemDraft.toothNumber?.trim() ? newItemDraft.toothNumber.trim() : null,
         quantity: Number(newItemDraft.quantity),
-        unitPrice: Number(newItemDraft.unitPrice),
+        unitPrice: price.value,
       })
       setNewItemDraft(EMPTY_ITEM_INPUT)
       setShowAddItem(false)
@@ -550,13 +570,12 @@ export default function BudgetDetailPage() {
                       }
                       className="col-span-4 sm:col-span-2 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm"
                     />
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.01"
+                    <MoneyInput
+                      aria-label={t('budgets.items.unitPrice')}
+                      aria-invalid={invalidPriceField === 'edit'}
                       value={itemDraft.unitPrice}
                       onChange={(e) =>
-                        setItemDraft({ ...itemDraft, unitPrice: Number(e.target.value) })
+                        setItemDraft({ ...itemDraft, unitPrice: e.target.value })
                       }
                       className="col-span-4 sm:col-span-3 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm"
                     />
@@ -698,13 +717,12 @@ export default function BudgetDetailPage() {
                   }
                   className="col-span-4 sm:col-span-2 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm"
                 />
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
+                <MoneyInput
+                  aria-label={t('budgets.items.unitPrice')}
+                  aria-invalid={invalidPriceField === 'new'}
                   value={newItemDraft.unitPrice}
                   onChange={(e) =>
-                    setNewItemDraft({ ...newItemDraft, unitPrice: Number(e.target.value) })
+                    setNewItemDraft({ ...newItemDraft, unitPrice: e.target.value })
                   }
                   className="col-span-4 sm:col-span-3 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm"
                 />

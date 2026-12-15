@@ -85,7 +85,7 @@ authedTest('budget money figures on card and detail header (#612)', async ({ aut
 
   await page.getByRole('button', { name: 'Agregar ítem' }).click()
   await page.getByPlaceholder('Ej: Extracción molar superior').fill('Item agregado 612')
-  const priceInput = page.locator('input[type="number"][step="0.01"]').last()
+  const priceInput = page.getByRole('textbox', { name: 'Precio unitario' })
   await priceInput.fill('250')
   const addResp = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith(`/budgets/${budgetId}/items`)
