@@ -2432,8 +2432,9 @@ describe('AppointmentFormModal — create a budget from the picker (#628)', () =
     fireEvent.change(screen.getByPlaceholderText(i18n.t('budgets.items.descriptionPlaceholder')), {
       target: { value: description },
     })
-    // The item labels are not bound to their inputs: quantity, then unit price.
-    const [, unitPrice] = nestedForm().getAllByRole('spinbutton')
+    const unitPrice = nestedForm().getByRole('textbox', {
+      name: i18n.t('budgets.items.unitPrice'),
+    })
     fireEvent.change(unitPrice, { target: { value: '250' } })
     fireEvent.click(nestedForm().getByRole('button', { name: 'Guardar' }))
     await waitFor(() => expect(createBudgetMock).toHaveBeenCalledTimes(1))

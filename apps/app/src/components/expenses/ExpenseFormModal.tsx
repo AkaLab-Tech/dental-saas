@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState } from 'react'
+import { useEffect, useCallback, useMemo, useState } from 'react'
 import { useForm, useFieldArray } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -6,22 +6,30 @@ import { X, Loader2, Plus, Minus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Expense, CreateExpenseData } from '@/lib/expense-api'
 import { formatDateForInput } from '@/lib/format'
+import { moneySchema, moneyValueOrZero } from '@/lib/money-input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 
 // ============================================================================
 // Validation Schema
 // ============================================================================
 
-const expenseFormSchema = z.object({
-  issuer: z.string().min(1, 'El proveedor es requerido'),
-  date: z.string().min(1, 'La fecha es requerida'),
-  amount: z.coerce.number().min(0.01, 'El monto debe ser mayor a 0'),
-  items: z.array(z.object({ value: z.string() })).optional(),
-  tags: z.array(z.object({ value: z.string() })).optional(),
-  isPaid: z.boolean().optional(),
-  note: z.string().max(2000, 'Las notas no pueden exceder 2000 caracteres').optional(),
-})
+function createExpenseFormSchema(moneyInvalidMessage: string) {
+  return z.object({
+    issuer: z.string().min(1, 'El proveedor es requerido'),
+    date: z.string().min(1, 'La fecha es requerida'),
+    amount: moneySchema({
+      invalidMessage: moneyInvalidMessage,
+      min: 0.01,
+      minMessage: 'El monto debe ser mayor a 0',
+    }),
+    items: z.array(z.object({ value: z.string() })).optional(),
+    tags: z.array(z.object({ value: z.string() })).optional(),
+    isPaid: z.boolean().optional(),
+    note: z.string().max(2000, 'Las notas no pueden exceder 2000 caracteres').optional(),
+  })
+}
 
-type ExpenseFormData = z.infer<typeof expenseFormSchema>
+type ExpenseFormData = z.infer<ReturnType<typeof createExpenseFormSchema>>
 
 // ============================================================================
 // Main Component
@@ -45,6 +53,10 @@ export function ExpenseFormModal({
   const { t } = useTranslation()
   const isEditing = !!expense
   const [newTag, setNewTag] = useState('')
+  const expenseFormSchema = useMemo(
+    () => createExpenseFormSchema(t('common.moneyInvalid')),
+    [t]
+  )
 
   const {
     register,
@@ -58,7 +70,7 @@ export function ExpenseFormModal({
     defaultValues: {
       issuer: '',
       date: formatDateForInput(new Date()),
-      amount: 0,
+      amount: '',
       items: [{ value: '' }],
       tags: [],
       isPaid: false,
@@ -90,7 +102,7 @@ export function ExpenseFormModal({
         reset({
           issuer: expense.issuer,
           date: expense.date.split('T')[0],
-          amount: expense.amount,
+          amount: String(expense.amount),
           items,
           tags,
           isPaid: expense.isPaid,
@@ -100,7 +112,7 @@ export function ExpenseFormModal({
         reset({
           issuer: '',
           date: formatDateForInput(new Date()),
-          amount: 0,
+          amount: '',
           items: [{ value: '' }],
           tags: [],
           isPaid: false,
@@ -118,7 +130,8 @@ export function ExpenseFormModal({
     const submitData: CreateExpenseData = {
       issuer: data.issuer,
       date: data.date,
-      amount: data.amount,
+      // The schema already refused anything but an ok figure.
+      amount: moneyValueOrZero(data.amount),
       isPaid: data.isPaid ?? false,
       ...(items.length > 0 && { items }),
       ...(tags.length > 0 && { tags }),
@@ -227,12 +240,9 @@ export function ExpenseFormModal({
                   <label htmlFor="amount" className="block text-sm font-medium text-gray-700 mb-1">
                     {t('expenses.amountLabel')} <span className="text-red-500">*</span>
                   </label>
-                  <input
+                  <MoneyInput
                     {...register('amount')}
-                    type="number"
                     id="amount"
-                    min="0"
-                    step="0.01"
                     placeholder={t('expenses.amountPlaceholder')}
                     className={`w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors.amount ? 'border-red-300' : 'border-gray-300'
                       }`}

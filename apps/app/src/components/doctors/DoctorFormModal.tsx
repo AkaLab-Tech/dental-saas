@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { X, Loader2 } from 'lucide-react'
 import type { Doctor, CreateDoctorData } from '@/lib/doctor-api'
+import { moneySchema, parseMoneyInput } from '@/lib/money-input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 
 // ============================================================================
 // Validation Schema
@@ -24,7 +26,12 @@ function createDoctorFormSchema(t: TFunction) {
     workingHoursEnd: z.string().optional(),
     consultingRoom: z.string().optional(),
     bio: z.string().max(5000, t('doctors.form.validation.bioMaxLength')).optional(),
-    hourlyRate: z.coerce.number().positive(t('doctors.form.validation.hourlyRatePositive')).optional().or(z.literal('')),
+    hourlyRate: moneySchema({
+      invalidMessage: t('common.moneyInvalid'),
+      min: 0.01,
+      minMessage: t('doctors.form.validation.hourlyRatePositive'),
+      optional: true,
+    }),
     commissionPercentage: z
       .literal('')
       .or(
@@ -133,7 +140,7 @@ export function DoctorFormModal({
           workingHoursEnd: doctor.workingHours?.end || '',
           consultingRoom: doctor.consultingRoom || '',
           bio: doctor.bio || '',
-          hourlyRate: doctor.hourlyRate ?? '',
+          hourlyRate: doctor.hourlyRate != null ? String(doctor.hourlyRate) : '',
           commissionPercentage: doctor.commissionPercentage ?? '',
         })
       } else {
@@ -157,6 +164,7 @@ export function DoctorFormModal({
   }, [isOpen, doctor, reset])
 
   const handleFormSubmit = async (data: DoctorFormData) => {
+    const hourlyRate = parseMoneyInput(data.hourlyRate)
     const submitData: CreateDoctorData = {
       firstName: data.firstName,
       lastName: data.lastName,
@@ -171,7 +179,7 @@ export function DoctorFormModal({
         }),
       ...(data.consultingRoom && { consultingRoom: data.consultingRoom }),
       ...(data.bio && { bio: data.bio }),
-      ...(typeof data.hourlyRate === 'number' && { hourlyRate: data.hourlyRate }),
+      ...(hourlyRate.kind === 'ok' && { hourlyRate: hourlyRate.value }),
       ...(typeof data.commissionPercentage === 'number' && { commissionPercentage: data.commissionPercentage }),
     }
 
@@ -399,13 +407,14 @@ export function DoctorFormModal({
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label
+                    htmlFor="doctor-hourlyRate"
+                    className="block text-sm font-medium text-gray-700 mb-1"
+                  >
                     {t('doctors.form.hourlyRate')}
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <MoneyInput
+                    id="doctor-hourlyRate"
                     {...register('hourlyRate')}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     placeholder={t('doctors.form.placeholders.hourlyRate')}

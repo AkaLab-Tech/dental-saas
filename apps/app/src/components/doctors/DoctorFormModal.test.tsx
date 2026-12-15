@@ -239,7 +239,7 @@ describe('DoctorFormModal', () => {
       expect(mockOnSubmit).not.toHaveBeenCalled()
     })
 
-    it('should show error for non-positive hourly rate', async () => {
+    it('should show the money error for a negative hourly rate', async () => {
       render(
         <DoctorFormModal
           isOpen={true}
@@ -260,7 +260,7 @@ describe('DoctorFormModal', () => {
       fireEvent.click(submitButton)
 
       await waitFor(() => {
-        expect(screen.getByText('Debe ser un número positivo')).toBeInTheDocument()
+        expect(screen.getByText(/El monto no es un número válido/)).toBeInTheDocument()
       })
 
       expect(mockOnSubmit).not.toHaveBeenCalled()

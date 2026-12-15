@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState } from 'react'
+import { useEffect, useCallback, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -12,27 +12,31 @@ import type { Doctor } from '@/lib/doctor-api'
 import { getDoctors } from '@/lib/doctor-api'
 import { useAuthStore } from '@/stores/auth.store'
 import { formatCurrency, formatDateForInput } from '@/lib/format'
+import { moneySchema, moneyValueOrZero } from '@/lib/money-input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { PatientSearchCombobox, type PatientOption } from '@/components/ui/PatientSearchCombobox'
 
 // ============================================================================
 // Validation Schema
 // ============================================================================
 
-const labworkFormSchema = z.object({
-  patientId: z.string().min(1, 'El paciente es requerido'),
-  appointmentId: z.string().optional(),
-  priceIncludedInAppointment: z.boolean().optional(),
-  lab: z.string().min(1, 'El nombre del laboratorio es requerido'),
-  phoneNumber: z.string().optional(),
-  date: z.string().min(1, 'La fecha es requerida'),
-  price: z.coerce.number().min(0, 'El precio debe ser 0 o mayor'),
-  isPaid: z.boolean().optional(),
-  status: z.enum(['PENDING', 'SENT', 'IN_PROGRESS', 'RECEIVED']).optional(),
-  doctorIds: z.array(z.string()).optional(),
-  notes: z.string().max(2000, 'Las notas no pueden exceder 2000 caracteres').optional(),
-})
+function createLabworkFormSchema(moneyInvalidMessage: string) {
+  return z.object({
+    patientId: z.string().min(1, 'El paciente es requerido'),
+    appointmentId: z.string().optional(),
+    priceIncludedInAppointment: z.boolean().optional(),
+    lab: z.string().min(1, 'El nombre del laboratorio es requerido'),
+    phoneNumber: z.string().optional(),
+    date: z.string().min(1, 'La fecha es requerida'),
+    price: moneySchema({ invalidMessage: moneyInvalidMessage, min: 0 }),
+    isPaid: z.boolean().optional(),
+    status: z.enum(['PENDING', 'SENT', 'IN_PROGRESS', 'RECEIVED']).optional(),
+    doctorIds: z.array(z.string()).optional(),
+    notes: z.string().max(2000, 'Las notas no pueden exceder 2000 caracteres').optional(),
+  })
+}
 
-type LabworkFormData = z.infer<typeof labworkFormSchema>
+type LabworkFormData = z.infer<ReturnType<typeof createLabworkFormSchema>>
 
 // ============================================================================
 // Main Component
@@ -62,6 +66,11 @@ export function LabworkFormModal({
   const [labNames, setLabNames] = useState<string[]>([])
   const [doctors, setDoctors] = useState<Doctor[]>([])
 
+  const labworkFormSchema = useMemo(
+    () => createLabworkFormSchema(t('common.moneyInvalid')),
+    [t]
+  )
+
   const {
     register,
     handleSubmit,
@@ -78,7 +87,7 @@ export function LabworkFormModal({
       lab: '',
       phoneNumber: '',
       date: formatDateForInput(new Date()),
-      price: 0,
+      price: '0',
       isPaid: false,
       status: 'PENDING',
       doctorIds: [],
@@ -90,7 +99,7 @@ export function LabworkFormModal({
   const paidManagedByPayments = isPaidManagedByPayments({
     patientId: watch('patientId'),
     priceIncludedInAppointment: !!watchedAppointmentId && watch('priceIncludedInAppointment'),
-    price: watch('price'),
+    price: moneyValueOrZero(watch('price')),
   })
   const watchedDoctorIds = watch('doctorIds') || []
 
@@ -121,7 +130,7 @@ export function LabworkFormModal({
           lab: labwork.lab,
           phoneNumber: labwork.phoneNumber || '',
           date: labwork.date.split('T')[0],
-          price: labwork.price,
+          price: String(labwork.price ?? 0),
           isPaid: labwork.isPaid,
           status: labwork.status,
           doctorIds: labwork.doctorIds,
@@ -143,7 +152,7 @@ export function LabworkFormModal({
           lab: '',
           phoneNumber: '',
           date: formatDateForInput(new Date()),
-          price: 0,
+          price: '0',
           isPaid: false,
           status: 'PENDING',
           doctorIds: [],
@@ -221,7 +230,8 @@ export function LabworkFormModal({
         ? { phoneNumber: data.phoneNumber || null }
         : data.phoneNumber && { phoneNumber: data.phoneNumber }),
       date: data.date,
-      price: data.price,
+      // The schema already refused anything but an ok figure.
+      price: moneyValueOrZero(data.price),
       ...(!paidManagedByPayments && { isPaid: data.isPaid ?? false }),
       status: (data.status ?? 'PENDING') as LabworkStatus,
       doctorIds: data.doctorIds ?? [],
@@ -427,12 +437,9 @@ export function LabworkFormModal({
                   <label htmlFor="price" className="block text-sm font-medium text-gray-700 mb-1">
                     {t('labworks.form.priceLabel')} <span className="text-red-500">*</span>
                   </label>
-                  <input
+                  <MoneyInput
                     {...register('price')}
-                    type="number"
                     id="price"
-                    min="0"
-                    step="0.01"
                     placeholder={t('labworks.form.pricePlaceholder')}
                     className={`w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 ${errors.price ? 'border-red-300' : 'border-gray-300'
                       }`}
