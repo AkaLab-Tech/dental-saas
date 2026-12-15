@@ -665,3 +665,72 @@ describe('LabworkFormModal — paid checkbox owned by payments (#470)', () => {
     })
   })
 })
+
+describe('LabworkFormModal — price reads es-UY input (#726)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getLabNamesMock.mockResolvedValue({ success: true, data: [] })
+    getAppointmentsByPatientMock.mockResolvedValue([])
+    getDoctorsMock.mockResolvedValue([])
+  })
+
+  const priceInput = () => document.getElementById('price') as HTMLInputElement
+  const typePrice = (v: string) => fireEvent.change(priceInput(), { target: { value: v } })
+
+  async function fillAndSubmitCreate() {
+    fireEvent.click(screen.getByRole('button', { name: 'Select Ana' }))
+    fireEvent.change(getLabInput(), { target: { value: 'Lab X' } })
+    fireEvent.change(screen.getByLabelText(/Fecha/), { target: { value: '2026-01-15' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Crear Trabajo' }))
+  }
+
+  it('renders the price as a text field', () => {
+    renderModal()
+    expect(priceInput()).toHaveAttribute('type', 'text')
+  })
+
+  it.each([
+    ['1.500,00', 1500],
+    ['1.500', 1500],
+    ['2.000', 2000],
+    ['1500,5', 1500.5],
+    ['1500', 1500],
+    ['1500.50', 1500.5],
+  ])('sends %s as %d', async (typed, expected) => {
+    const { onSubmit } = renderModal()
+    typePrice(typed)
+    await fillAndSubmitCreate()
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0].price).toBe(expected)
+  })
+
+  it.each(['1,500', '1e3', '-5', ''])('refuses %j: no submit and shows the message', async (typed) => {
+    const { onSubmit } = renderModal()
+    typePrice(typed)
+    await fillAndSubmitCreate()
+    expect(await screen.findByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('an untouched edit re-sends the stored price', async () => {
+    const { onSubmit } = renderModal({ labwork: makeLabwork({ price: 1500.5 }) })
+    expect(priceInput()).toHaveValue('1500.5')
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar Cambios' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0].price).toBe(1500.5)
+  })
+
+  it('hides the paid checkbox on a linked patient for 1.500,00 (display follows the parser)', async () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Select Ana' }))
+    typePrice('1.500,00')
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Pagado' })).toBeNull())
+  })
+
+  it('keeps the paid checkbox for a linked patient while the price is unreadable', async () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Select Ana' }))
+    typePrice('1,500')
+    expect(screen.getByRole('checkbox', { name: 'Pagado' })).toBeInTheDocument()
+  })
+})

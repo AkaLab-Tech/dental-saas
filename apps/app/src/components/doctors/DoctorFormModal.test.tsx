@@ -564,4 +564,80 @@ describe('DoctorFormModal', () => {
       expect(mockOnClose).not.toHaveBeenCalled()
     })
   })
+
+  describe('hourly rate reads es-UY input (#726)', () => {
+    const rateInput = () => screen.getByLabelText('Tarifa por Hora') as HTMLInputElement
+
+    function renderCreate() {
+      mockOnSubmit.mockResolvedValue(undefined)
+      render(<DoctorFormModal isOpen={true} onClose={mockOnClose} onSubmit={mockOnSubmit} />)
+      fireEvent.change(screen.getByPlaceholderText('Juan'), { target: { value: 'John' } })
+      fireEvent.change(screen.getByPlaceholderText('Pérez'), { target: { value: 'Doe' } })
+      fireEvent.change(screen.getByPlaceholderText('doctor@clinica.com'), {
+        target: { value: 'john@example.com' },
+      })
+    }
+
+    const save = () => fireEvent.click(screen.getByRole('button', { name: /crear doctor/i }))
+
+    it('renders the hourly rate as a text field', () => {
+      renderCreate()
+      expect(rateInput()).toHaveAttribute('type', 'text')
+    })
+
+    it.each([
+      ['1.500,00', 1500],
+      ['1.500', 1500],
+      ['2.000', 2000],
+      ['1500,5', 1500.5],
+      ['1500', 1500],
+      ['1500.50', 1500.5],
+    ])('sends %s as %d', async (typed, expected) => {
+      renderCreate()
+      fireEvent.change(rateInput(), { target: { value: typed } })
+      save()
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1))
+      expect(mockOnSubmit.mock.calls[0][0].hourlyRate).toBe(expected)
+    })
+
+    it.each(['1,500', '1e3', '-5'])('refuses %s with the money message', async (typed) => {
+      renderCreate()
+      fireEvent.change(rateInput(), { target: { value: typed } })
+      save()
+      expect(await screen.findByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
+      expect(mockOnSubmit).not.toHaveBeenCalled()
+    })
+
+    it('refuses 0 with the positive-number message, not the money message', async () => {
+      renderCreate()
+      fireEvent.change(rateInput(), { target: { value: '0' } })
+      save()
+      expect(await screen.findByText('Debe ser un número positivo')).toBeInTheDocument()
+      expect(screen.queryByText(i18n.t('common.moneyInvalid'))).toBeNull()
+      expect(mockOnSubmit).not.toHaveBeenCalled()
+    })
+
+    it('accepts an empty hourly rate and omits the key', async () => {
+      renderCreate()
+      save()
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1))
+      expect(mockOnSubmit.mock.calls[0][0]).not.toHaveProperty('hourlyRate')
+    })
+
+    it('an untouched edit prefills and re-sends the stored hourly rate', async () => {
+      mockOnSubmit.mockResolvedValue(undefined)
+      render(
+        <DoctorFormModal
+          isOpen={true}
+          onClose={mockOnClose}
+          onSubmit={mockOnSubmit}
+          doctor={{ ...mockDoctor, hourlyRate: 1500.5 }}
+        />
+      )
+      expect(rateInput()).toHaveValue('1500.5')
+      fireEvent.click(screen.getByRole('button', { name: /guardar cambios/i }))
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1))
+      expect(mockOnSubmit.mock.calls[0][0].hourlyRate).toBe(1500.5)
+    })
+  })
 })

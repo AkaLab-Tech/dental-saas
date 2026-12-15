@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseMoneyInput, moneySchema } from './money-input'
+import { parseMoneyInput, moneySchema, moneyValueOrZero } from './money-input'
 
 const ACCEPTED: Array<[string, number]> = [
   ['1500', 1500],
@@ -106,5 +106,20 @@ describe('moneySchema', () => {
     const schema = moneySchema({ invalidMessage: 'BAD', min: 10, max: 20 })
     expect(issues(schema, '5')[0].message).toBe('BAD')
     expect(issues(schema, '25')[0].message).toBe('BAD')
+  })
+})
+
+describe('moneyValueOrZero', () => {
+  it.each(ACCEPTED)('returns the parsed figure for %s', (raw, expected) => {
+    expect(moneyValueOrZero(raw)).toBe(expected)
+  })
+
+  it.each([...REFUSED, ''])('returns 0 for the unreadable text %j', (raw) => {
+    expect(moneyValueOrZero(raw)).toBe(0)
+  })
+
+  it('returns 0 for null and undefined', () => {
+    expect(moneyValueOrZero(null)).toBe(0)
+    expect(moneyValueOrZero(undefined)).toBe(0)
   })
 })

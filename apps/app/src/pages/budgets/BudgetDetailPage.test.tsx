@@ -446,3 +446,143 @@ describe('BudgetDetailPage — the item-edit card (#675)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('network down')
   })
 })
+
+describe('BudgetDetailPage — unit price reads es-UY input (#726)', () => {
+  function setup(budget: Budget = makeBudget()) {
+    const state = {
+      currentBudget: budget,
+      loading: false,
+      error: null,
+      fetchBudget: vi.fn().mockResolvedValue(budget),
+      updateBudget: vi.fn(),
+      addItem: vi.fn().mockResolvedValue(undefined),
+      updateItem: vi.fn().mockResolvedValue(undefined),
+      deleteItem: vi.fn(),
+      clearError: vi.fn(),
+    }
+    ;(useBudgetsStore as unknown as Mock).mockReturnValue(state)
+    ;(useBudgetsStore as unknown as { getState: Mock }).getState = vi.fn().mockReturnValue(state)
+    return state
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockAuth()
+    ;(usePermissions as unknown as Mock).mockReturnValue({
+      can: () => true,
+      canAny: () => true,
+      canAll: () => true,
+    })
+  })
+
+  const priceField = () => screen.getByLabelText('budgets.items.unitPrice') as HTMLInputElement
+  const typePrice = (value: string) => fireEvent.change(priceField(), { target: { value } })
+
+  describe('editing an existing item', () => {
+    function openEditor() {
+      fireEvent.click(screen.getByLabelText('common.edit'))
+    }
+
+    it('renders the edit price as a text field, not a spinbutton', () => {
+      setup()
+      renderPage()
+      openEditor()
+      expect(priceField()).toHaveAttribute('type', 'text')
+    })
+
+    it.each([
+      ['1.500,00', 1500],
+      ['1.500', 1500],
+      ['2.000', 2000],
+      ['1500,5', 1500.5],
+      ['1500', 1500],
+      ['1500.50', 1500.5],
+    ])('saves %s as %d', async (typed, expected) => {
+      const state = setup()
+      renderPage()
+      openEditor()
+      typePrice(typed)
+      fireEvent.click(screen.getByText('common.save'))
+      await waitFor(() => expect(state.updateItem).toHaveBeenCalledTimes(1))
+      expect(state.updateItem.mock.calls[0][2].unitPrice).toBe(expected)
+    })
+
+    it.each(['1,500', '1e3', '-5', ''])(
+      'refuses %j: no updateItem call and shows the message',
+      async (typed) => {
+        const state = setup()
+        renderPage()
+        openEditor()
+        typePrice(typed)
+        fireEvent.click(screen.getByText('common.save'))
+        expect(await screen.findByRole('alert')).toHaveTextContent('common.moneyInvalid')
+        expect(state.updateItem).not.toHaveBeenCalled()
+        expect(priceField()).toHaveAttribute('aria-invalid', 'true')
+      }
+    )
+
+    it('an untouched edit re-sends the stored figure', async () => {
+      const state = setup(
+        makeBudget({ items: [makeItem({ unitPrice: '1500.50', totalPrice: '1500.50' })] })
+      )
+      renderPage()
+      openEditor()
+      expect(priceField()).toHaveValue('1500.5')
+      fireEvent.click(screen.getByText('common.save'))
+      await waitFor(() => expect(state.updateItem).toHaveBeenCalledTimes(1))
+      expect(state.updateItem.mock.calls[0][2].unitPrice).toBe(1500.5)
+    })
+  })
+
+  describe('adding a new item', () => {
+    function openAdder() {
+      fireEvent.click(screen.getByText('budgets.items.addItem'))
+      fireEvent.change(screen.getByPlaceholderText('budgets.items.descriptionPlaceholder'), {
+        target: { value: 'Crown' },
+      })
+    }
+    const clickAdd = () => {
+      const buttons = screen.getAllByText('budgets.items.addItem')
+      fireEvent.click(buttons[buttons.length - 1])
+    }
+
+    it('starts the new item price at 0 as text', () => {
+      setup()
+      renderPage()
+      openAdder()
+      expect(priceField()).toHaveValue('0')
+      expect(priceField()).toHaveAttribute('type', 'text')
+    })
+
+    it.each([
+      ['1.500,00', 1500],
+      ['1.500', 1500],
+      ['2.000', 2000],
+      ['1500,5', 1500.5],
+      ['1500', 1500],
+      ['1500.50', 1500.5],
+    ])('adds %s as %d', async (typed, expected) => {
+      const state = setup()
+      renderPage()
+      openAdder()
+      typePrice(typed)
+      clickAdd()
+      await waitFor(() => expect(state.addItem).toHaveBeenCalledTimes(1))
+      expect(state.addItem.mock.calls[0][1].unitPrice).toBe(expected)
+    })
+
+    it.each(['1,500', '1e3', '-5', ''])(
+      'refuses %j: no addItem call and shows the message',
+      async (typed) => {
+        const state = setup()
+        renderPage()
+        openAdder()
+        typePrice(typed)
+        clickAdd()
+        expect(await screen.findByRole('alert')).toHaveTextContent('common.moneyInvalid')
+        expect(state.addItem).not.toHaveBeenCalled()
+        expect(priceField()).toHaveAttribute('aria-invalid', 'true')
+      }
+    )
+  })
+})

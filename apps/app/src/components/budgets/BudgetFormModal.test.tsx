@@ -86,3 +86,63 @@ describe('BudgetFormModal status (#606)', () => {
     expect(payload.status).toBe('APPROVED')
   })
 })
+
+describe('BudgetFormModal unit price reads es-UY input (#726)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    onSubmit.mockResolvedValue(undefined)
+  })
+
+  const priceInput = () => screen.getByLabelText('Precio unitario') as HTMLInputElement
+  const type = (value: string) => fireEvent.change(priceInput(), { target: { value } })
+
+  it('renders the unit price as a text field, not a spinbutton', () => {
+    openForm()
+    expect(priceInput()).toHaveAttribute('type', 'text')
+    expect(screen.queryByRole('spinbutton', { name: 'Precio unitario' })).toBeNull()
+  })
+
+  it.each([
+    ['1.500,00', 1500],
+    ['1.500', 1500],
+    ['2.000', 2000],
+    ['1500,5', 1500.5],
+    ['1500', 1500],
+    ['1500.50', 1500.5],
+  ])('sends %s as %d', async (typed, expected) => {
+    openForm()
+    type(typed)
+    const payload = await submit()
+    expect(payload.items[0].unitPrice).toBe(expected)
+  })
+
+  it.each(['1,500', '1e3', '-5'])('refuses %s: no submit and shows the message', async (typed) => {
+    openForm()
+    type(typed)
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(await screen.findByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('refuses an emptied unit price', async () => {
+    openForm()
+    type('')
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(await screen.findByText(i18n.t('common.moneyInvalid'))).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('shows 1.500,00 as a 1500 total in the line and the footer, not 1.5', () => {
+    openForm()
+    type('1.500,00')
+    expect(screen.getAllByText(/USD\s1,500\.00/)).toHaveLength(2)
+    expect(screen.queryAllByText(/USD\s1\.50$/)).toHaveLength(0)
+  })
+
+  it('shows a zero total while the typed price is not a readable figure', () => {
+    openForm()
+    type('1,500')
+    expect(screen.queryAllByText(/USD\s1,500\.00/)).toHaveLength(0)
+    expect(screen.getAllByText(/USD\s0\.00/)).toHaveLength(2)
+  })
+})
