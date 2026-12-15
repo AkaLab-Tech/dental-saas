@@ -49,7 +49,8 @@ export interface Appointment {
   cost: number | null
   isPaid: boolean
   // FIFO breakdown — present on per-patient endpoints (getAppointmentsByPatient,
-  // getAppointmentById). undefined elsewhere.
+  // getAppointmentById) and on the agenda list for every row with a cost (and
+  // for patients with executed items on the page). undefined elsewhere.
   paidAmount?: number
   outstanding?: number
   // Executed budget items charged to this appointment (display aggregate, kept

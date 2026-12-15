@@ -73,8 +73,9 @@ export type SafeAppointment = {
   updatedAt: Date
   // FIFO breakdown — present only on endpoints that compute the allocation for
   // the appointment's patient (getAppointmentsByPatient, getAppointmentById,
-  // the write paths, and on the appointment list for the patients that have an
-  // executed budget item on the page). undefined elsewhere.
+  // the write paths, and on the appointment list for every row with a cost and
+  // for the patients that have an executed budget item on the page). undefined
+  // elsewhere.
   paidAmount?: number
   outstanding?: number
   /**
@@ -311,9 +312,12 @@ export async function listAppointments(
 
   // Task #619: the agenda must show what a visit bills even when the charge
   // comes from executed budget items instead of the appointment's own cost.
-  // Only the patients that actually have such an item on this page pay for a
-  // FIFO run; the rest of the rows stay exactly as they were.
+  // Task #587: a costed row also needs the FIFO figure, or the agenda cannot
+  // tell a partly paid visit from an unpaid one. Only the patients with an
+  // executed item or a costed row on this page pay for a FIFO run; rows of
+  // other patients stay exactly as they were (no invented paidAmount).
   const fifoPatientIds = await findPatientsBillingByExecutedItems(appointments.map((a) => a.id))
+  for (const a of appointments) if (a.cost !== null) fifoPatientIds.add(a.patientId)
   const maps = await buildAllocationMapsForPatients(tenantId, fifoPatientIds)
   const merged = (appointments as SafeAppointment[]).map((a) =>
     fifoPatientIds.has(a.patientId) ? mergeAllocation(a, maps) : a
@@ -457,8 +461,10 @@ async function buildAllocationMapsForPatients(
   patientIds: Iterable<string>
 ): Promise<AllocationMaps> {
   const merged: AllocationMaps = { appointments: new Map(), budgetItems: new Map() }
-  for (const patientId of patientIds) {
-    const maps = await buildPatientAllocationMap(tenantId, patientId)
+  const allMaps = await Promise.all(
+    [...patientIds].map((patientId) => buildPatientAllocationMap(tenantId, patientId))
+  )
+  for (const maps of allMaps) {
     for (const [id, value] of maps.appointments) merged.appointments.set(id, value)
     for (const [id, value] of maps.budgetItems) merged.budgetItems.set(id, value)
   }

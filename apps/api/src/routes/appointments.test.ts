@@ -811,7 +811,7 @@ describe('Appointments API', () => {
     // `!!appointment.paidAmount` proxy could never detect a recorded payment
     // on this route (feeds AppointmentsPage). hasRecordedPayment/
     // recordedPaidAmount must be populated instead, independent of paidAmount.
-    it('exposes hasRecordedPayment/recordedPaidAmount per appointment, with paidAmount left undefined (#373 reviewer fix)', async () => {
+    it('exposes hasRecordedPayment/recordedPaidAmount per appointment, plus the FIFO paidAmount on costed rows (#373 reviewer fix, #587)', async () => {
       await prisma.appointment.deleteMany({ where: { tenantId } })
       await prisma.patientPayment.deleteMany({ where: { tenantId } })
 
@@ -861,9 +861,11 @@ describe('Appointments API', () => {
 
       expect(byId.get(withPayment.id)).toMatchObject({ hasRecordedPayment: true, recordedPaidAmount: 80 })
       expect(byId.get(withoutPayment.id)).toMatchObject({ hasRecordedPayment: false, recordedPaidAmount: 0 })
-      // Pins the pre-fix symptom: this route never computes the FIFO merge,
-      // so paidAmount stays absent even for the appointment with a payment.
-      expect(byId.get(withPayment.id)?.paidAmount).toBeUndefined()
+      // #587: a costed row now carries the FIFO figure (it used to be absent
+      // here, which hid partial payments from the agenda). Cost 80, a payment
+      // of 80 recorded on it: fully applied; the other row has nothing applied.
+      expect(byId.get(withPayment.id)?.paidAmount).toBe(80)
+      expect(byId.get(withoutPayment.id)?.paidAmount).toBe(0)
     })
   })
 
@@ -3206,7 +3208,7 @@ describe('Appointments API', () => {
     // bare-casts the Prisma row exactly like listAppointments, so `paidAmount`
     // was simply `undefined` here too (feeds DoctorDetailPage).
     // hasRecordedPayment/recordedPaidAmount must be populated regardless.
-    it('exposes hasRecordedPayment/recordedPaidAmount per appointment, with paidAmount left undefined (#373 reviewer fix)', async () => {
+    it('exposes hasRecordedPayment/recordedPaidAmount per appointment, plus the FIFO paidAmount on costed rows (#373 reviewer fix, #587)', async () => {
       await prisma.appointment.deleteMany({ where: { tenantId } })
       await prisma.patientPayment.deleteMany({ where: { tenantId } })
 

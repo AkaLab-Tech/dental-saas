@@ -93,8 +93,8 @@ describe('AppointmentCard — actions menu trigger label (i18n)', () => {
 })
 
 // Task #240: the cost row now renders the shared PaidStatusBadge instead of
-// a hard-coded "(Pagado)"/"(Pendiente)" Spanish suffix. AppointmentCard never
-// passes paidAmount, so it is binary (paid/pending only — never partial).
+// a hard-coded "(Pagado)"/"(Pendiente)" Spanish suffix. Since #587 the card
+// also passes the server's paidAmount, so it can show Parcial (see the #587 block below).
 describe('AppointmentCard — cost row and paid status badge (#240)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -121,12 +121,6 @@ describe('AppointmentCard — cost row and paid status badge (#240)', () => {
     expect(screen.getByText('USD 100.00')).toBeInTheDocument()
     expect(screen.getByText('Pendiente')).toBeInTheDocument()
     expect(screen.queryByText('Pagado')).not.toBeInTheDocument()
-  })
-
-  it('never shows the "Parcial" badge — AppointmentCard does not pass paidAmount', () => {
-    renderCard(makeAppointment({ cost: 100, isPaid: false }))
-
-    expect(screen.queryByText('Parcial')).not.toBeInTheDocument()
   })
 
   it('no longer renders the old hard-coded parenthesised paid/pending suffix', () => {
@@ -293,5 +287,101 @@ describe('AppointmentCard — the amount of a visit billed by executed budget it
     expect(
       screen.getByText('Ítems de presupuesto ejecutados en esta cita: 2 · USD 4,000.00')
     ).toBeInTheDocument()
+  })
+})
+
+// ============================================================================
+// Task #587: the agenda card shows a partial payment
+// ============================================================================
+//
+// The card used to pass no paidAmount to PaidStatusBadge, so work paid in part
+// read "Pendiente". Fixture: a visit of 2300 with 1800 charged on it (the same
+// one the server half asserts in
+// apps/api/src/routes/appointments-agenda-partial-payment.test.ts). Each figure
+// is a literal; nothing is compared with another surface's output.
+describe('AppointmentCard — a partly paid visit (#587)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const partial = { cost: 2300, isPaid: false, paidAmount: 1800, recordedPaidAmount: 1800 }
+
+  it('guard 1: cost 2300 with 1800 applied and isPaid false renders "Parcial", not "Pendiente"', () => {
+    renderCard(makeAppointment(partial))
+
+    expect(screen.getByText('Parcial')).toBeInTheDocument()
+    expect(screen.queryByText('Pendiente')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pagado')).not.toBeInTheDocument()
+  })
+
+  it('guard 2: it states what was applied, "Aplicado: USD 1,800.00 de USD 2,300.00"', () => {
+    renderCard(makeAppointment(partial))
+
+    expect(screen.getByText('Aplicado: USD 1,800.00 de USD 2,300.00')).toBeInTheDocument()
+    expect(screen.getByText('USD 2,300.00')).toBeInTheDocument()
+  })
+
+  it('guard 3: a fully paid visit keeps one badge and no applied line', () => {
+    renderCard(makeAppointment({ cost: 2300, isPaid: true, paidAmount: 2300 }))
+
+    expect(screen.getAllByText(/^(Pagado|Parcial|Pendiente)$/)).toHaveLength(1)
+    expect(screen.getByText('Pagado')).toBeInTheDocument()
+    expect(screen.queryByText(/Aplicado:/)).not.toBeInTheDocument()
+  })
+
+  it('guard 3: paid and charged on this visit reads like the patient record ("Cobrado en la consulta")', () => {
+    renderCard(makeAppointment({ cost: 2300, isPaid: true, paidAmount: 2300, recordedPaidAmount: 2300 }))
+
+    expect(screen.getByText('Cobrado en la consulta')).toBeInTheDocument()
+    expect(screen.queryByText(/Aplicado:/)).not.toBeInTheDocument()
+  })
+
+  it('guard 3: paid by the balance with nothing charged here reads "Cubierto por saldo"', () => {
+    renderCard(makeAppointment({ cost: 2300, isPaid: true, paidAmount: 2300, recordedPaidAmount: 0 }))
+
+    expect(screen.getByText('Cubierto por saldo')).toBeInTheDocument()
+  })
+
+  it('guard 3: paid partly here and partly by the balance reads as mixed', () => {
+    renderCard(makeAppointment({ cost: 2300, isPaid: true, paidAmount: 2300, recordedPaidAmount: 1000 }))
+
+    expect(screen.getByText('Cobrado + saldo')).toBeInTheDocument()
+  })
+
+  it('guard 4: a visit with no payment reads "Pendiente" with no applied line', () => {
+    renderCard(makeAppointment({ cost: 2300, isPaid: false, paidAmount: 0, recordedPaidAmount: 0 }))
+
+    expect(screen.getByText('Pendiente')).toBeInTheDocument()
+    expect(screen.queryByText('Parcial')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Aplicado:/)).not.toBeInTheDocument()
+  })
+
+  it('guard 4: a visit with cost null renders no money block at all', () => {
+    renderCard(makeAppointment({ cost: null, isPaid: false, paidAmount: undefined }))
+
+    expect(screen.queryByTestId('appointment-amount')).not.toBeInTheDocument()
+    expect(screen.queryByText('Parcial')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pendiente')).not.toBeInTheDocument()
+  })
+
+  it('guard 6 (vacuity): the applied 1800 is neither 0 nor the full 2300, so no other branch can satisfy guards 1 and 2', () => {
+    expect(partial.paidAmount).not.toBe(0)
+    expect(partial.paidAmount).not.toBe(partial.cost)
+    expect(partial.paidAmount).toBeGreaterThan(0)
+    expect(partial.paidAmount).toBeLessThan(partial.cost)
+  })
+
+  it('trap: with paidAmount undefined (the figure did not load) and isPaid false, no applied line shows', () => {
+    renderCard(makeAppointment({ cost: 2300, isPaid: false, paidAmount: undefined }))
+
+    expect(screen.queryByText(/Aplicado:/)).not.toBeInTheDocument()
+    expect(screen.getByText('Pendiente')).toBeInTheDocument()
+  })
+
+  it('trap: the loaded path of the same visit, with the figure present, is what produces "Parcial"', () => {
+    renderCard(makeAppointment({ cost: 2300, isPaid: false, paidAmount: 1800 }))
+
+    expect(screen.getByText('Parcial')).toBeInTheDocument()
+    expect(screen.getByText('Aplicado: USD 1,800.00 de USD 2,300.00')).toBeInTheDocument()
   })
 })
