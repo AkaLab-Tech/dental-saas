@@ -44,6 +44,21 @@ function slot(hour: number) {
   }
 }
 
+/**
+ * The reused doctor may already have visits today, so try successive free slots until the API
+ * accepts one (a TIME_CONFLICT is the only refusal that is retried).
+ */
+async function bookFirstFreeSlot(body: Record<string, unknown>, fromHour: number) {
+  for (let hour = fromHour; hour < 22; hour++) {
+    try {
+      return await api('POST', '/appointments', { ...body, ...slot(hour) })
+    } catch (e) {
+      if (!String(e).includes('TIME_CONFLICT')) throw e
+    }
+  }
+  throw new Error('no free slot today for the reused doctor')
+}
+
 const todayAgendaCard = (page: Page, lastName: string) =>
   page
     .getByRole('heading', { name: /^hoy$/i, level: 3 })
@@ -57,21 +72,20 @@ test('agenda card shows the partial badge and the applied-of line for a partly p
   authedPage: page,
 }) => {
   const tag = `${Date.now()}`
-  const doctor = await api('POST', '/doctors', {
-    firstName: 'E2E',
-    lastName: `Doc${tag}`,
-    workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
-  })
+  // The e2e tenant is capped at 10 doctors, so reuse one that already works today.
+  const list = await api('GET', '/doctors')
+  const doctors = (Array.isArray(list) ? list : (list.doctors ?? list.items ?? [])) as {
+    id: string
+    workingDays?: string[]
+  }[]
+  const todayCode = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][new Date().getDay()]
+  const doctor = doctors.find((d) => d.workingDays?.includes(todayCode))
+  if (!doctor) throw new Error(`no existing doctor works on ${todayCode}`)
 
   // A. cost 2300, 1800 paid on account (applied by FIFO)
   const lastA = `Parcial${tag}`
   const patientA = await api('POST', '/patients', { firstName: 'E2E', lastName: lastA })
-  await api('POST', '/appointments', {
-    patientId: patientA.id,
-    doctorId: doctor.id,
-    ...slot(9),
-    cost: 2300,
-  })
+  await bookFirstFreeSlot({ patientId: patientA.id, doctorId: doctor.id, cost: 2300 }, 6)
   await api('POST', `/patients/${patientA.id}/payments`, {
     amount: 1800,
     date: new Date().toISOString(),
@@ -80,12 +94,7 @@ test('agenda card shows the partial badge and the applied-of line for a partly p
   // B. cost 700, nothing paid
   const lastB = `SinPago${tag}`
   const patientB = await api('POST', '/patients', { firstName: 'E2E', lastName: lastB })
-  await api('POST', '/appointments', {
-    patientId: patientB.id,
-    doctorId: doctor.id,
-    ...slot(10),
-    cost: 700,
-  })
+  await bookFirstFreeSlot({ patientId: patientB.id, doctorId: doctor.id, cost: 700 }, 6)
 
   await page.goto('/appointments')
   await expect(page.getByRole('heading', { name: /citas/i, level: 1 })).toBeVisible({
