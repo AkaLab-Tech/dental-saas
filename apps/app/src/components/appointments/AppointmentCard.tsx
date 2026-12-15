@@ -116,9 +116,26 @@ export function AppointmentCard({
           {(appointment.cost !== null || appointment.budgetItems) && (
             <div data-testid="appointment-amount">
               {appointment.cost !== null && (
-                <div className="mt-2 flex items-center gap-2 text-sm">
-                  <span className="text-gray-700">{formatCurrency(appointment.cost!, currency)}</span>
-                  <PaidStatusBadge isPaid={appointment.isPaid} cost={appointment.cost!} />
+                <div className="mt-2 text-sm">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-gray-700">{formatCurrency(appointment.cost!, currency)}</span>
+                    <PaidStatusBadge
+                      isPaid={appointment.isPaid}
+                      cost={appointment.cost!}
+                      paidAmount={appointment.paidAmount}
+                      recordedPaidAmount={appointment.recordedPaidAmount}
+                    />
+                  </div>
+                  {appointment.paidAmount !== undefined &&
+                    !appointment.isPaid &&
+                    appointment.paidAmount > 0 && (
+                      <div className="mt-0.5 text-xs text-gray-500">
+                        {t('payment.appliedOf', {
+                          paid: formatCurrency(appointment.paidAmount, currency),
+                          total: formatCurrency(appointment.cost!, currency),
+                        })}
+                      </div>
+                    )}
                 </div>
               )}
 

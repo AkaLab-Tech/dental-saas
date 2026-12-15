@@ -282,19 +282,20 @@ describe('Task #619: the agenda shows the amount of a visit billed by executed b
     })
 
     /**
-     * The conditional merge in listAppointments is deliberate: a row whose
-     * patient never needed a FIFO run must stay byte-identical to what the
-     * agenda returned before this task. An unconditional mergeAllocation would
-     * stamp paidAmount: 0 / outstanding: 0 on this costed appointment — an
-     * invented figure, since no allocation was computed for it.
+     * Task #587 inverts the costed half of this guard. It used to assert that a
+     * costed visit carried no paidAmount/outstanding, which is exactly why the
+     * agenda could not tell a partly paid visit from an unpaid one. A costed
+     * row now carries the FIFO figure. What stays pinned is the other half:
+     * a visit with NEITHER a cost nor executed items gets no invented figure
+     * (see guard 3 below and appointments.test.ts).
      */
-    it('a costed visit of a patient with no executed item carries no paidAmount/outstanding from the agenda', async () => {
+    it('a costed visit of a patient with no payment carries paidAmount 0 / outstanding 3000 from the agenda (#587)', async () => {
       const patientId = await newPatient()
       const appointmentId = await createAppointment(patientId, { cost: 3000 })
 
       const row = await agendaRow(appointmentId)
-      expect(row.paidAmount).toBeUndefined()
-      expect(row.outstanding).toBeUndefined()
+      expect(row.paidAmount).toBe(0)
+      expect(row.outstanding).toBe(3000)
     })
 
     /**
@@ -325,6 +326,9 @@ describe('Task #619: the agenda shows the amount of a visit billed by executed b
       const row = await agendaRow(appointmentId)
       expect(row.cost).toBeNull()
       expect(row.budgetItems).toBeUndefined()
+      // #619 still holds after #587: no cost and no items means no invented figure.
+      expect(row.paidAmount).toBeUndefined()
+      expect(row.outstanding).toBeUndefined()
     })
   })
 

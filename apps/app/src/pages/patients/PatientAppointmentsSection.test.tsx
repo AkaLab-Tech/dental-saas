@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import { Permission } from '@dental/shared'
 import { PatientAppointmentsSection } from './PatientAppointmentsSection'
 import type { Appointment } from '@/lib/appointment-api'
+import { AppointmentCard } from '@/components/appointments/AppointmentCard'
 
 // ============================================================================
 // Mocks
@@ -30,6 +31,9 @@ vi.mock('@/lib/appointment-api', () => ({
   getAppointmentDoctorName: (a: Appointment) =>
     a.doctor ? `${a.doctor.firstName} ${a.doctor.lastName}` : 'Unknown',
   getStatusI18nKey: (status: string) => status.toLowerCase(),
+  // Needed by AppointmentCard, rendered in the #587 guard 5 parity test.
+  getStatusLabel: (status: string) => status,
+  getAppointmentPatientName: () => 'Patient',
 }))
 
 // PR D-3: "Completar" now opens AppointmentCompleteModal instead of the
@@ -385,6 +389,38 @@ describe('PatientAppointmentsSection', () => {
         })
         expect(screen.queryByText('payment.partial')).not.toBeInTheDocument()
         expect(screen.queryByText(/payment\.appliedOf/)).not.toBeInTheDocument()
+      })
+
+      // Task #587 guard 5: the agenda card and the patient record must state the
+      // same badge for the same visit. Each surface is asserted against its OWN
+      // literal (here the translation keys, since i18n is mocked in this file),
+      // never against the other surface's output.
+      it.each([
+        { name: '1800 of 2300 applied', figures: { cost: 2300, isPaid: false, paidAmount: 1800, recordedPaidAmount: 1800 }, expectedKey: 'payment.partial' },
+        { name: 'nothing applied', figures: { cost: 2300, isPaid: false, paidAmount: 0, recordedPaidAmount: 0 }, expectedKey: 'payment.pending' },
+        { name: 'fully charged here', figures: { cost: 2300, isPaid: true, paidAmount: 2300, recordedPaidAmount: 2300 }, expectedKey: 'payment.chargedHere' },
+      ])('guard 5: $name shows $expectedKey on the patient record and on the agenda card', async ({ figures, expectedKey }) => {
+        const visit = { ...upcomingAppointment, ...figures }
+
+        mockGetAppointmentsByPatient.mockResolvedValue([visit])
+        const record = renderSection()
+        await waitFor(() => {
+          expect(screen.getByText(expectedKey)).toBeInTheDocument()
+        })
+        expect(screen.getAllByText(/^payment\.(paid|chargedHere|coveredByBalance|chargedAndCovered|partial|pending)$/)).toHaveLength(1)
+        record.unmount()
+
+        render(
+          <AppointmentCard
+            appointment={visit}
+            onEdit={vi.fn()}
+            onDelete={vi.fn()}
+            onRestore={vi.fn()}
+            onComplete={vi.fn()}
+          />
+        )
+        expect(screen.getByText(expectedKey)).toBeInTheDocument()
+        expect(screen.getAllByText(/^payment\.(paid|chargedHere|coveredByBalance|chargedAndCovered|partial|pending)$/)).toHaveLength(1)
       })
 
       it('falls back to pending (never partial) when isPaid is false and paidAmount is undefined', async () => {
