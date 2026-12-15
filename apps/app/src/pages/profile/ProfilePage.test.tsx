@@ -80,7 +80,9 @@ async function renderPage(overrides: Partial<typeof me> = {}) {
   vi.mocked(meApi.getMe).mockResolvedValue({ ...me, ...overrides })
   const user = userEvent.setup()
   render(<ProfilePage />)
-  await screen.findByRole('heading', { name: 'Mi perfil' })
+  // The heading renders before GET /me resolves; the form only exists once the profile has loaded.
+  await screen.findByLabelText('Nombre', { selector: 'input' })
+  expect(screen.getByRole('heading', { name: 'Mi perfil' })).toBeInTheDocument()
   return user
 }
 
