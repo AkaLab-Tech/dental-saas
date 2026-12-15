@@ -238,27 +238,39 @@ async function openExpenseEdit(page: Page): Promise<Opened> {
   }
 }
 
-/** Doctors count against the tenant's plan limit: release what a case made. */
-function releaseDoctorsNamed(lastName: string, requestSent: () => boolean = () => true) {
-  cleanups.push(async () => {
-    // A case can end the moment its POST leaves the browser, before the row
-    // exists: keep looking for up to 5s whenever a request was sent.
-    const deadline = Date.now() + 5000
-    for (;;) {
-      const list = await api('GET', '/doctors')
-      const doctors = (Array.isArray(list) ? list : list.doctors) as Array<{ id: string; lastName: string }>
-      const mine = doctors.filter((x) => x.lastName === lastName)
-      for (const d of mine) await api('DELETE', `/doctors/${d.id}`)
-      if (mine.length > 0 || !requestSent() || Date.now() > deadline) return
-      await new Promise((r) => setTimeout(r, 250))
-    }
+const API_BASE = process.env.VITE_API_URL || 'http://localhost:5001'
+
+/**
+ * Doctors count against the tenant's plan limit (10), and the shared e2e tenant
+ * is full in the whole-suite run. The create cases therefore run in their own
+ * fresh tenant (registered through the public endpoint, the way
+ * users-last-owner.spec.ts does), so nothing is ever created in, or has to be
+ * released from, the shared one.
+ */
+async function loginAsFreshTenant(page: Page) {
+  const runId = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const res = await fetch(`${API_BASE}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: `doc726-${runId}@example.com`,
+      password: 'E2ePassword123!',
+      firstName: 'E2E',
+      lastName: 'Runner',
+      clinicName: `E2E Doctor 726 ${runId}`,
+      clinicSlug: `e2e-doc726-${runId}`,
+    }),
   })
+  if (!res.ok) throw new Error(`register failed (${res.status}): ${await res.text()}`)
+  const { user, accessToken, refreshToken } = await res.json()
+  const auth = JSON.stringify({ state: { user, accessToken, refreshToken, isAuthenticated: true }, version: 0 })
+  // Added after the authed fixture's script, so it runs later and wins.
+  await page.addInitScript((value) => window.sessionStorage.setItem('dental-auth', value), auth)
 }
 
 async function openDoctorCreate(page: Page): Promise<Opened> {
   const lastName = `Doc${tag()}`
-  let sent = () => false
-  releaseDoctorsNamed(lastName, () => sent())
+  await loginAsFreshTenant(page)
   await page.goto('/doctors')
   await page.getByRole('button', { name: /nuevo doctor|agregar doctor/i }).first().click()
   const dialog = page.getByRole('dialog')
@@ -266,7 +278,6 @@ async function openDoctorCreate(page: Page): Promise<Opened> {
   await dialog.getByPlaceholder('Juan').fill('E2E')
   await dialog.getByPlaceholder('Pérez').fill(lastName)
   const requests = watch(page, (r) => r.url().endsWith('/api/doctors'))
-  sent = () => requests.length > 0
   return {
     field: dialog.locator('#doctor-hourlyRate'),
     submit: submitIn(dialog),
@@ -278,17 +289,31 @@ async function openDoctorCreate(page: Page): Promise<Opened> {
 }
 
 async function openDoctorEdit(page: Page): Promise<Opened> {
-  const lastName = `Doc${tag()}`
-  releaseDoctorsNamed(lastName)
-  const doctor = await api('POST', '/doctors', {
-    firstName: 'E2E',
-    lastName,
-    workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
-    hourlyRate: 1234.5,
+  // Reuse a doctor of the shared tenant (it is at its plan cap, so none can be
+  // added). Only a tenant with no doctor at all gets one created.
+  const list = await api('GET', '/doctors')
+  const doctors = (Array.isArray(list) ? list : list.doctors) as Array<{
+    id: string
+    lastName: string
+    isActive?: boolean
+    hourlyRate?: number | string | null
+  }>
+  const doctor =
+    doctors.find((d) => d.isActive !== false) ??
+    (await api('POST', '/doctors', {
+      firstName: 'E2E',
+      lastName: `Doc${tag()}`,
+      workingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+    }))
+  const original = doctor.hourlyRate == null ? null : Number(doctor.hourlyRate)
+  // Leave the shared doctor as found, whatever the case saved over its rate.
+  cleanups.push(async () => {
+    await api('PUT', `/doctors/${doctor.id}`, { hourlyRate: original })
   })
+  await api('PUT', `/doctors/${doctor.id}`, { hourlyRate: 1234.5 })
   await page.goto('/doctors')
-  const row = page.getByRole('row').filter({ hasText: lastName })
-  await row.getByRole('button', { name: 'Editar' }).click()
+  const row = page.getByRole('row').filter({ hasText: doctor.lastName })
+  await row.getByRole('button', { name: 'Editar' }).first().click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   const field = dialog.locator('#doctor-hourlyRate')
