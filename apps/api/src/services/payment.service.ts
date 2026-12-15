@@ -99,11 +99,30 @@ const toCents = (dollars: number) => Math.round(dollars * 100)
 const fromCents = (cents: number) => cents / 100
 
 /**
+ * THE RULE, stated once (#688, closes #609): a visit's typed cost bills only
+ * while the visit stands (active and not CANCELLED); work confirmed EXECUTED at
+ * a visit bills whatever later happens to that visit; a standing visit's
+ * positive cost supersedes the work executed at it (#590); live links decide,
+ * and a link on a deleted visit is consulted only when the line has no EXECUTED
+ * link on a live visit.
+ *
+ * VISIT_STANDS / visitStands are the one definition of "the visit stands", in
+ * SQL and in JS. `status: { not: 'CANCELLED' }` is deliberate over an
+ * allow-list so a status added later bills by default.
+ */
+export const VISIT_STANDS = { isActive: true, status: { not: 'CANCELLED' as const } } satisfies Prisma.AppointmentWhereInput
+
+export function visitStands(appointment: { isActive: boolean; status: string }): boolean {
+  return appointment.isActive && appointment.status !== 'CANCELLED'
+}
+
+/**
  * APPOINTMENT_COST_IS_THE_AUTHORITY (task #590): a budget item holding an
  * EXECUTED link does NOT create its own charge when the appointment it is
- * executed on carries a cost above zero. That appointment's cost IS the charge
- * for the visit, and it is the operator's single editable figure. When the
- * appointment has no cost, the executed item bills exactly as it did before.
+ * executed on STANDS (visitStands) and carries a cost above zero. That
+ * appointment's cost IS the charge for the visit, and it is the operator's
+ * single editable figure. When the appointment has no cost, the executed item
+ * bills exactly as it did before.
  *
  * The rule is deliberately conditional. The unconditional version ("executed
  * items never bill") was rejected: every historical executed item on a
@@ -111,21 +130,22 @@ const fromCents = (cents: number) => cents / 100
  * debt of every patient with budget work. The conditional rule moves money
  * only for the visits that are charged twice today.
  *
- * A CANCELLED appointment bills nothing of its own (see
- * BILLABLE_APPOINTMENT_RULE), so its cost supersedes nothing and the executed
- * item keeps its charge — otherwise cancelling a visit would silently erase
- * the budget work done at it.
+ * A visit that does not stand (CANCELLED or soft-deleted) bills nothing of its
+ * own (see BILLABLE_APPOINTMENT_RULE), so its cost supersedes nothing and the
+ * executed item keeps its charge, dated at that visit — otherwise cancelling
+ * or deleting a visit would silently erase the budget work done at it.
  *
  * Three sites apply the rule and must stay in step: the EXECUTED-link query in
- * getBillableItems (per link, in memory), and the item-level `some` filters in
- * getPatientBalance and computeOutstandingByPatient (in SQL, via
- * NOT_SUPERSEDED_BY_APPOINTMENT_COST).
+ * getBillableItems (per link, in memory), and ITEM_BILLS_BY_EXECUTED_WORK in
+ * getPatientBalance, getPatientAccountStatement and computeOutstandingByPatient
+ * (in SQL, via NOT_SUPERSEDED_BY_APPOINTMENT_COST).
  */
 export function appointmentCostSupersedesItems(appointment: {
+  isActive: boolean
   status: string
   cost: Prisma.Decimal | number | null
 }): boolean {
-  if (appointment.status === 'CANCELLED') return false
+  if (!visitStands(appointment)) return false
   if (appointment.cost === null) return false
   const cost =
     typeof appointment.cost === 'number' ? appointment.cost : appointment.cost.toNumber()
@@ -135,11 +155,45 @@ export function appointmentCostSupersedesItems(appointment: {
 /**
  * The SQL half of APPOINTMENT_COST_IS_THE_AUTHORITY: an `appointment` filter
  * matching exactly the appointments whose cost does NOT supersede their
- * executed items — the complement of appointmentCostSupersedesItems.
+ * executed items — the complement of appointmentCostSupersedesItems. Spelled as
+ * an explicit OR, never NOT { AND [VISIT_STANDS, cost > 0] }: SQL three-valued
+ * logic would drop the rows whose cost is null.
  */
 export const NOT_SUPERSEDED_BY_APPOINTMENT_COST = {
-  OR: [{ cost: null }, { cost: { lte: 0 } }, { status: 'CANCELLED' as const }],
+  OR: [
+    { cost: null },
+    { cost: { lte: 0 } },
+    { status: 'CANCELLED' as const },
+    { isActive: false },
+  ],
 } satisfies Prisma.AppointmentWhereInput
+
+/**
+ * The SQL form of "this budget line bills by executed work" (#688, rule above):
+ * (a) some EXECUTED link on a live visit that does not supersede it, or (b) no
+ * EXECUTED link on a live visit and some EXECUTED link on a deleted one. Live
+ * links decide, so a line whose live links are all superseded bills nothing.
+ * Shared by getPatientBalance, computeOutstandingByPatient and (negated) the
+ * statement projection, so a line is never billed and projected at once.
+ */
+export const ITEM_BILLS_BY_EXECUTED_WORK: Prisma.BudgetItemWhereInput = {
+  OR: [
+    {
+      appointments: {
+        some: {
+          role: 'EXECUTED',
+          appointment: { isActive: true, ...NOT_SUPERSEDED_BY_APPOINTMENT_COST },
+        },
+      },
+    },
+    {
+      AND: [
+        { appointments: { none: { role: 'EXECUTED', appointment: { isActive: true } } } },
+        { appointments: { some: { role: 'EXECUTED', appointment: { isActive: false } } } },
+      ],
+    },
+  ],
+}
 
 /**
  * The three sources of a charge. Declared once and shared by BillableItem and
@@ -673,14 +727,16 @@ export async function getAppointmentEarmarks(
 /**
  * Get all billable items for a patient, ordered by date ASC (for FIFO)
  */
-// BILLABLE_APPOINTMENT_RULE: an appointment bills unless it is soft-deleted
-// (isActive) or CANCELLED. `status: { not: 'CANCELLED' }` is deliberate over an
-// allow-list so a status added later bills by default. Mirrored in
-// getPatientBalance and computeOutstandingByPatient — change all three together.
+// BILLABLE_APPOINTMENT_RULE: an appointment's own cost bills only while the
+// visit stands (VISIT_STANDS: active and not CANCELLED), the same test in all
+// three places. Mirrored in getPatientBalance and computeOutstandingByPatient —
+// change all three together. Work EXECUTED at a visit that no longer stands
+// still bills through the budget-item branch below (see the rule at
+// VISIT_STANDS).
 async function getBillableItems(tenantId: string, patientId: string): Promise<BillableItem[]> {
   const [appointments, labworks, executedLinks] = await Promise.all([
     prisma.appointment.findMany({
-      where: { tenantId, patientId, isActive: true, status: { not: 'CANCELLED' }, cost: { not: null } },
+      where: { tenantId, patientId, ...VISIT_STANDS, cost: { not: null } },
       select: { id: true, cost: true, startTime: true, isPaid: true },
       orderBy: { startTime: 'asc' },
     }),
@@ -693,19 +749,18 @@ async function getBillableItems(tenantId: string, patientId: string): Promise<Bi
     // BudgetItemAppointment link with role EXECUTED. Neither BudgetItem.status
     // nor the mere presence of a link is read: status says what the item is
     // doing, the EXECUTED role says the doctor confirmed it on a dated,
-    // active appointment. An item with status EXECUTED but only a SCHEDULED
-    // link is not billed; an item with an EXECUTED link but a different
-    // status is.
+    // appointment, live or since deleted. An item with status EXECUTED but
+    // only a SCHEDULED link is not billed; an item with an EXECUTED link but a
+    // different status is.
     prisma.budgetItemAppointment.findMany({
       where: {
         role: 'EXECUTED',
-        appointment: { isActive: true },
         budgetItem: { budget: { tenantId, patientId, isActive: true } },
       },
       select: {
         appointmentId: true,
         // `status`/`cost` feed APPOINTMENT_COST_IS_THE_AUTHORITY below.
-        appointment: { select: { startTime: true, status: true, cost: true } },
+        appointment: { select: { startTime: true, isActive: true, status: true, cost: true } },
         budgetItem: { select: { id: true, budgetId: true, totalPrice: true, isPaid: true } },
       },
     }),
@@ -717,36 +772,53 @@ async function getBillableItems(tenantId: string, patientId: string): Promise<Bi
   // the item's EARLIEST EXECUTED link (ties broken by appointment id so the
   // choice is deterministic).
   //
-  // BUDGET_ITEM_DATELESS: an item with no EXECUTED link on an active
-  // appointment has no date to FIFO-order by, so it is NOT billed. It never
-  // appears in executedLinks (the query is link-driven), which is the explicit
-  // exclusion rather than an accident of a join.
+  // BUDGET_ITEM_DATED_BY_DEAD_VISIT: live links decide. An item with an
+  // EXECUTED link on a live visit is dated by its earliest live non-superseded
+  // link (none, when every live link is superseded: it bills nothing). Only an
+  // item with NO live EXECUTED link falls back to its earliest link on a
+  // deleted visit, so the work still bills, dated at that visit. An item with
+  // no EXECUTED link at all never appears in executedLinks (the query is
+  // link-driven): the explicit exclusion rather than an accident of a join.
   const budgetCharges = new Map<
     string,
     { cost: number; isPaid: boolean; date: Date; appointmentId: string; budgetId: string }
   >()
+  type BudgetCharge = {
+    cost: number
+    isPaid: boolean
+    date: Date
+    appointmentId: string
+    budgetId: string
+  }
+  const deadVisitCharges = new Map<string, BudgetCharge>()
+  const itemsWithLiveLink = new Set<string>()
+  const keepEarliest = (target: Map<string, BudgetCharge>, itemId: string, charge: BudgetCharge) => {
+    const current = target.get(itemId)
+    const earlier =
+      !current ||
+      charge.date.getTime() < current.date.getTime() ||
+      (charge.date.getTime() === current.date.getTime() && charge.appointmentId < current.appointmentId)
+    if (earlier) target.set(itemId, charge)
+  }
   for (const link of executedLinks) {
+    const live = link.appointment.isActive
+    if (live) itemsWithLiveLink.add(link.budgetItem.id)
     // APPOINTMENT_COST_IS_THE_AUTHORITY (#590): skipped per LINK, not per
     // item, so an item executed on a costed visit and also on a costless one
     // keeps the charge the costless visit gives it instead of losing it.
     if (appointmentCostSupersedesItems(link.appointment)) continue
     const cost = link.budgetItem.totalPrice.toNumber()
     if (cost <= 0) continue
-    const date = link.appointment.startTime
-    const current = budgetCharges.get(link.budgetItem.id)
-    const earlier =
-      !current ||
-      date.getTime() < current.date.getTime() ||
-      (date.getTime() === current.date.getTime() && link.appointmentId < current.appointmentId)
-    if (earlier) {
-      budgetCharges.set(link.budgetItem.id, {
-        cost,
-        isPaid: link.budgetItem.isPaid,
-        date,
-        appointmentId: link.appointmentId,
-        budgetId: link.budgetItem.budgetId,
-      })
-    }
+    keepEarliest(live ? budgetCharges : deadVisitCharges, link.budgetItem.id, {
+      cost,
+      isPaid: link.budgetItem.isPaid,
+      date: link.appointment.startTime,
+      appointmentId: link.appointmentId,
+      budgetId: link.budgetItem.budgetId,
+    })
+  }
+  for (const [itemId, charge] of deadVisitCharges) {
+    if (!itemsWithLiveLink.has(itemId)) budgetCharges.set(itemId, charge)
   }
 
   const items: BillableItem[] = [
@@ -915,7 +987,7 @@ export async function getPatientBalance(
 
   const [appointmentsAgg, labworksAgg, paymentsAgg, executedBudgetItems, reservations] = await Promise.all([
     prisma.appointment.aggregate({
-      where: { tenantId, patientId, isActive: true, status: { not: 'CANCELLED' }, cost: { not: null, gt: 0 } },
+      where: { tenantId, patientId, ...VISIT_STANDS, cost: { not: null, gt: 0 } },
       _sum: { cost: true },
     }),
     prisma.labwork.aggregate({
@@ -927,19 +999,13 @@ export async function getPatientBalance(
       _sum: { amount: true },
     }),
     // Same rule as getBillableItems (BUDGET_ITEM_* there): one row per item
-    // holding an EXECUTED link on an active appointment. `budgetId` is read
-    // only to total each budget's charges for computeHeldCents.
-    // The appointment filter is APPOINTMENT_COST_IS_THE_AUTHORITY (#590).
+    // that bills by executed work (ITEM_BILLS_BY_EXECUTED_WORK). `budgetId` is
+    // read only to total each budget's charges for computeHeldCents.
     prisma.budgetItem.findMany({
       where: {
         totalPrice: { gt: 0 },
         budget: { tenantId, patientId, isActive: true },
-        appointments: {
-          some: {
-            role: 'EXECUTED',
-            appointment: { isActive: true, ...NOT_SUPERSEDED_BY_APPOINTMENT_COST },
-          },
-        },
+        ...ITEM_BILLS_BY_EXECUTED_WORK,
       },
       select: { totalPrice: true, budgetId: true },
     }),
@@ -1056,36 +1122,21 @@ export async function getPatientAccountStatement(
     // BUDGET_ITEM_PROJECTION_COMPLEMENTS_BILLING: the projection of pending
     // budget work excludes exactly what BUDGET_ITEM_BILLABLE_AUTHORITY (see
     // getBillableItems) charges, so an item is never billed and projected at
-    // once. The signal is the EXECUTED link on a live, non-superseded
-    // appointment, never BudgetItem.status: an item can leave EXECUTED while
-    // its link stays, and the link is what bills.
-    //   - role 'EXECUTED' + appointment.isActive: the where of the link query
-    //     in getBillableItems. Drop isActive and an item whose link sits on an
-    //     inactive appointment (not billed) vanishes from both figures.
-    //   - NOT_SUPERSEDED_BY_APPOINTMENT_COST: the per-link #590 skip. Drop it
-    //     and an item whose only link sits on a costed visit (the visit's own
-    //     cost is the charge, the item is not billed) is excluded here while
-    //     nobody bills it.
-    // Deliberately absent:
-    //   - appointment.status != CANCELLED. That filter belongs only to the
-    //     appointments-as-charges query; the link query has none, and CANCELLED
-    //     is a member of NOT_SUPERSEDED_BY_APPOINTMENT_COST, so a link on a
-    //     cancelled-but-active appointment DOES bill. Adding it would
-    //     reintroduce the double count for cancelled visits.
-    //   - the JS `cost <= 0` skip: such an item is not billed and is excluded
-    //     here, but it contributes 0 to either figure, so it is unobservable.
+    // once. It is the negation of ITEM_BILLS_BY_EXECUTED_WORK, the same
+    // constant the balance reads; the signal is the EXECUTED link, never
+    // BudgetItem.status (an item can leave EXECUTED while its link stays, and
+    // the link is what bills). An item whose only EXECUTED link sits on a
+    // standing, costed visit is billed by nobody and so stays projected; an
+    // item executed at a deleted visit bills and so leaves the projection.
+    // The JS `cost <= 0` skip is unobservable here: such an item contributes 0
+    // to either figure.
     // Still a single grouped aggregate: a relation filter adds no query, so
     // the query count stays bounded regardless of how many budgets the
     // patient has.
     prisma.budgetItem.aggregate({
       where: {
         status: { notIn: ['EXECUTED', 'CANCELLED'] },
-        appointments: {
-          none: {
-            role: 'EXECUTED',
-            appointment: { isActive: true, ...NOT_SUPERSEDED_BY_APPOINTMENT_COST },
-          },
-        },
+        NOT: ITEM_BILLS_BY_EXECUTED_WORK,
         budget: {
           tenantId,
           patientId,
@@ -1213,7 +1264,7 @@ export async function computeOutstandingByPatient(
   const [appointments, labworks, payments, executedBudgetItems, reservationsByPatient] = await Promise.all([
     prisma.appointment.groupBy({
       by: ['patientId'],
-      where: { tenantId, isActive: true, status: { not: 'CANCELLED' }, cost: { not: null, gt: 0 } },
+      where: { tenantId, ...VISIT_STANDS, cost: { not: null, gt: 0 } },
       _sum: { cost: true },
     }),
     prisma.labwork.groupBy({
@@ -1226,21 +1277,14 @@ export async function computeOutstandingByPatient(
       where: { tenantId, isActive: true },
       _sum: { amount: true },
     }),
-    // One row per ITEM (the `some` filter, not a join on links), so an item
+    // One row per ITEM (a relation filter, not a join on links), so an item
     // with several EXECUTED links is counted once — same rule as
-    // getBillableItems. Items with no EXECUTED link on an active appointment
-    // are dateless and excluded there, so they are excluded here. The
-    // appointment filter is APPOINTMENT_COST_IS_THE_AUTHORITY (#590).
+    // getBillableItems, through ITEM_BILLS_BY_EXECUTED_WORK.
     prisma.budgetItem.findMany({
       where: {
         totalPrice: { gt: 0 },
         budget: { tenantId, isActive: true },
-        appointments: {
-          some: {
-            role: 'EXECUTED',
-            appointment: { isActive: true, ...NOT_SUPERSEDED_BY_APPOINTMENT_COST },
-          },
-        },
+        ...ITEM_BILLS_BY_EXECUTED_WORK,
       },
       select: { totalPrice: true, budgetId: true, budget: { select: { patientId: true } } },
     }),

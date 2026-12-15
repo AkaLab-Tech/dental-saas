@@ -14,9 +14,10 @@ import { createVisitPaymentFixture, type VisitPaymentFixture } from '../test/vis
  *
  * The SQL file is what reaches production (no tsx, no src/scripts/ in the
  * image). Guards, each one copy:
- *   C-1  the census "today" columns equal getPatientBalance, and the starting
- *        count moves 0 -> 1 on a fabricated stranded line and stays 0 on a
- *        control with no dead link;
+ *   C-1  the starting count moves 0 -> 1 on a fabricated stranded line and
+ *        stays 0 on a control with no dead link;
+ *   R-11 (was C-1's second half, retargeted by part 2) the census A_noC
+ *        columns equal getPatientBalance, now that the code implements Rule A;
  *   C-2  the stops population is non-empty with a CANCELLED line holding a
  *        live EXECUTED link, and empty without it;
  *   C-3  same_price_visit_within_7d is true with a same-price live visit 1 day
@@ -172,7 +173,14 @@ describe('SQL census of the EXECUTED-work rule (#688 part 1)', () => {
     expect(after.lines[0].lineId).toBe(lines.S)
   })
 
-  it('C-1: the "today" columns equal getPatientBalance for every affected patient, reservations netted', async () => {
+  // R-11 (the census twin of the guards in payment-executed-work-rule-688.test.ts;
+  // retargets C-1, which compared the "today" columns to getPatientBalance
+  // while "today" was the pre-Rule-A code). payment.service.ts now implements
+  // Rule A (#688, product-lead decision Q1 of 2026-12-15) WITHOUT reading the
+  // item status, which is exactly the census's A_noC variant, so the A_noC
+  // columns are what getPatientBalance must equal. The "today" columns keep
+  // describing the old rule and are pinned below for the same patients.
+  it('R-11 (C-1 retargeted): the A_noC columns equal getPatientBalance for every affected patient, reservations netted', async () => {
     await stranded('S') // a stranded line, no money
     const m = await stranded('M', { price: 1000 })
     await fx.payment(m.patientId, 1500)
@@ -188,12 +196,15 @@ describe('SQL census of the EXECUTED-work rule (#688 part 1)', () => {
       expect(f, `PATIENT line for ${role}`).toBeDefined()
       const balance = await getPatientBalance(fx.tenantId, patients[role])
       if (!balance.success) throw new Error('balance failed')
-      const [debtToday, , , outToday, , , crToday] = f
-      expect(debtToday, role).toBe(balance.data.totalDebt)
-      expect(outToday, role).toBe(balance.data.outstanding)
-      expect(crToday, role).toBe(balance.data.credit)
+      // Columns: debt, outstanding, credit, each as [today, A, A_noC].
+      const [, , debtNoC, , , outNoC, , , crNoC] = f
+      expect(debtNoC, role).toBe(balance.data.totalDebt)
+      expect(outNoC, role).toBe(balance.data.outstanding)
+      expect(crNoC, role).toBe(balance.data.credit)
     }
     // Pinned, so a pair of equally wrong halves cannot pass.
+    //   S: a 1,000 line, no money: owed once Rule A bills it.
+    expect(out.patients.get(patients.S)).toEqual([0, 1000, 1000, 0, 1000, 1000, 0, 0, 0])
     //   M: 1,500 paid, nothing billed today; rule A bills the 1,000 line.
     expect(out.patients.get(patients.M)).toEqual([0, 1000, 1000, 0, 0, 0, 1500, 500, 500])
     //   R: the 700 advance is held for the budget today; rule A charges the line, releasing 700 and owing 300.

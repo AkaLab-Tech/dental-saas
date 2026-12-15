@@ -277,13 +277,18 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
   })
 
   // ------------------------------------------------------------------
-  // G2 - THE isActive CLAUSE. Same state as G1, then the appointment is
-  // soft-deleted. getBillableItems requires appointment.isActive, so nobody
-  // bills A any more and A must come BACK into the projection. Dropping
-  // isActive from the projection filter would make A's work vanish from both
-  // figures (production: 7 items, 86,500.00, measured 2026-11-12).
+  // G2 - THE isActive CLAUSE, REWRITTEN BY #688 Rule A (product-lead decision
+  // Q1 of 2026-12-15). Same state as G1, then the appointment is soft-deleted.
+  // Before #688 nobody billed A and A came BACK into the projection. Rule A:
+  // work confirmed EXECUTED at a visit bills whatever later happens to that
+  // visit, so A still bills, dated at the deleted visit, and stays OUT of the
+  // projection. The invariant this guard keeps is the one #679 exists for: the
+  // item is on exactly one side. Dropping the dead-link branch of
+  // ITEM_BILLS_BY_EXECUTED_WORK from the projection complement would put A on
+  // both sides (3700 + 1300); dropping it from the billing side would remove A
+  // from both (production: 7 items, 86,500.00, measured 2026-11-12).
   // ------------------------------------------------------------------
-  describe('G2: a soft-deleted appointment stops billing the item, so the item is projected again', () => {
+  describe('G2: a soft-deleted appointment keeps billing the executed item, so the item stays out of the projection (#688 Rule A)', () => {
     let fixture: Awaited<ReturnType<typeof buildExecutedThenPendingCase>>
 
     beforeAll(async () => {
@@ -309,23 +314,34 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
       ).toBe('PENDING')
     })
 
-    it('billing half: nothing is billed once the appointment is inactive', async () => {
-      expect(await listBillableItems(tenantId, fixture.patientId)).toEqual([])
+    it('billing half: the item still bills 1300, dated at the deleted visit (#688 Rule A)', async () => {
+      const billable = await listBillableItems(tenantId, fixture.patientId)
+      expect(billable).toHaveLength(1)
+      expect(billable[0]).toMatchObject({
+        id: fixture.linkedItemId,
+        type: 'budgetItem',
+        cost: 1300,
+        appointmentId: fixture.appointmentId,
+        date: at(0),
+      })
       expect(await balance(fixture.patientId)).toEqual({
-        totalDebt: 0,
+        totalDebt: 1300,
         totalPaid: 0,
-        outstanding: 0,
+        outstanding: 1300,
         credit: 0,
       })
     })
 
-    it('projection half: the item is projected again — 1300 + 2400 = 3700', async () => {
-      expect((await statement(fixture.patientId)).remainingBudgetProjection).toBe(3700)
+    it('projection half: the item is NOT projected, exactly the unlinked 2400 remains (#688 Rule A)', async () => {
+      const data = await statement(fixture.patientId)
+      expect(data.remainingBudgetProjection).toBe(2400)
+      expect(data.totalBilled).toBe(1300)
     })
   })
 
   // ------------------------------------------------------------------
-  // G2-R / G2-R-COST - THE INVERSE OF G2 (#685). Start from G2's state (item
+  // G2-R / G2-R-COST - THE INVERSE OF G2 (#685; fixture updated for #688
+  // Rule A: the deleted-visit state bills the item). Start from G2's state (item
   // PENDING, live EXECUTED link, appointment soft-deleted), then restore the
   // appointment through the real restoreAppointment (writes isActive true,
   // status SCHEDULED). The two cases differ on ONE axis: the typed
@@ -349,7 +365,18 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
       where: { id: fixture.appointmentId },
       data: { isActive: false, startTime: slot, endTime: new Date(slot.getTime() + 30 * 60_000) },
     })
-    expect(await listBillableItems(tenantId, fixture.patientId)).toEqual([])
+    // #688 Rule A (product-lead decision Q1 of 2026-12-15): while the visit is
+    // soft-deleted the executed item still bills, through the dead link, so
+    // the restore below is a move between two billing sources, not out of
+    // nothing.
+    const whileDeleted = await listBillableItems(tenantId, fixture.patientId)
+    expect(whileDeleted).toHaveLength(1)
+    expect(whileDeleted[0]).toMatchObject({
+      id: fixture.linkedItemId,
+      type: 'budgetItem',
+      cost: opts.linkedPrice,
+      date: slot,
+    })
 
     const restored = await restoreAppointment(tenantId, fixture.appointmentId, null)
     if (restored.error) throw new Error(`fixture: restoreAppointment failed: ${restored.error.code}`)
@@ -656,9 +683,10 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
   // the earliest ACTIVE link" is a real discriminator: with both active the
   // charge must carry the second visit's date, and with the second one
   // deactivated it must fall back to the first's.
-  // G10-D is the vacuity control: both links inactive -> the item is not
-  // billed AT ALL. Without it, "does not double-charge" stays green because
-  // nothing billed, which is the trap part 1 fell into.
+  // G10-D is the both-links-dead control. It was "not billed AT ALL" until
+  // #688 Rule A (decision Q1 of 2026-12-15); it now pins "billed ONCE, at the
+  // earliest dead visit", so "does not double-charge" cannot stay green on a
+  // fixture where nothing billed, the trap part 1 fell into.
   // ------------------------------------------------------------------
   async function buildSecondExecutedLink(opts: {
     label: string
@@ -866,7 +894,15 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
     })
   })
 
-  describe('G10-D (plan G3): VACUITY — with BOTH links on inactive visits the item is not billed at all', () => {
+  // G10-D, rewritten for #688 Rule A (product-lead decision Q1 of 2026-12-15).
+  // It used to be the vacuity control "both links inactive -> nothing bills".
+  // Under Rule A work executed at a visit bills whatever later happens to the
+  // visit, so with both links on deleted visits the item bills ONCE, through
+  // the earliest dead link (the second visit, which is earlier in time). The
+  // vacuity role is kept by the explicit "billed once, not twice" figures: a
+  // dead-link branch that counted every link would read 10800, one that
+  // counted none would read 0.
+  describe('G10-D (plan G3): with BOTH links on deleted visits the item bills ONCE, at the earliest dead visit (#688 Rule A)', () => {
     let fixture: Awaited<ReturnType<typeof buildSecondExecutedLink>>
 
     beforeAll(async () => {
@@ -882,25 +918,33 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
       expect(await executedLinkCount(fixture.linkedItemId)).toBe(2)
     })
 
-    it('nothing is billed: the "billed once" assertions above are not green because nothing billed', async () => {
-      expect(await listBillableItems(tenantId, fixture.patientId)).toEqual([])
+    it('the item bills 5400 once, dated at the earlier deleted visit, in all three money readers', async () => {
+      const billable = await listBillableItems(tenantId, fixture.patientId)
+      expect(billable).toHaveLength(1)
+      expect(billable[0]).toMatchObject({
+        id: fixture.linkedItemId,
+        type: 'budgetItem',
+        cost: 5400,
+        appointmentId: fixture.secondAppointmentId,
+      })
+      expect(billable[0].date.getTime()).toBe(fixture.secondStart.getTime())
       expect(await balance(fixture.patientId)).toEqual({
-        totalDebt: 0,
+        totalDebt: 5400,
         totalPaid: 0,
-        outstanding: 0,
+        outstanding: 5400,
         credit: 0,
       })
       expect(await outstandingFor(fixture.patientId)).toEqual({
-        totalDebt: 0,
+        totalDebt: 5400,
         totalPaid: 0,
-        outstanding: 0,
+        outstanding: 5400,
       })
     })
 
-    it('and the item comes back into the projection — 5400 + 2400 = 7800', async () => {
+    it('and the item stays out of the projection — exactly the unlinked 2400', async () => {
       const data = await statement(fixture.patientId)
-      expect(data.remainingBudgetProjection).toBe(7800)
-      expect(data.totalBilled).toBe(0)
+      expect(data.remainingBudgetProjection).toBe(2400)
+      expect(data.totalBilled).toBe(5400)
     })
   })
 
@@ -933,7 +977,15 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
       // production state and not a hand-written one.
       const deleted = await deleteAppointment(tenantId, fixture.appointmentId, null)
       if (deleted.error) throw new Error(`fixture: deleteAppointment failed: ${deleted.error.code}`)
-      expect(await listBillableItems(tenantId, fixture.patientId)).toEqual([])
+      // #688 Rule A: the executed item keeps billing through the deleted visit.
+      const whileDeleted = await listBillableItems(tenantId, fixture.patientId)
+      expect(whileDeleted).toHaveLength(1)
+      expect(whileDeleted[0]).toMatchObject({
+        id: fixture.linkedItemId,
+        type: 'budgetItem',
+        cost: 6100,
+        date: slot,
+      })
 
       // The re-creation: same patient, same doctor, same minute, active and
       // empty of money — the shape the production dry-run measures in (N1).
@@ -957,7 +1009,8 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
       const refused = await restoreAppointment(tenantId, fixture.appointmentId, null)
       expect(refused.error?.code).toBe('TIME_CONFLICT')
       expect(refused.appointment).toBeUndefined()
-      // The refusal left the record alone: still deleted, still billing nothing.
+      // The refusal left the record alone: still deleted, still billing the
+      // item through the dead link (#688 Rule A), and nothing else.
       expect(
         (
           await prisma.appointment.findUniqueOrThrow({
@@ -966,7 +1019,10 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
           })
         ).isActive
       ).toBe(false)
-      expect(await listBillableItems(tenantId, fixture.patientId)).toEqual([])
+      const stillBilling = await listBillableItems(tenantId, fixture.patientId)
+      expect(stillBilling.map((i) => ({ id: i.id, cost: i.cost }))).toEqual([
+        { id: fixture.linkedItemId, cost: 6100 },
+      ])
     })
 
     it('with the re-creation SOFT-DELETED, the same call succeeds and the item bills 6100 again', async () => {
