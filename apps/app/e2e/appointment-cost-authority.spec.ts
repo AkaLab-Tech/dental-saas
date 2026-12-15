@@ -251,7 +251,13 @@ test.describe('Appointment cost is the single authority (#590, #629)', () => {
     await expect(editDialog).toBeVisible()
     await expect(editDialog.getByLabel(/^Doctor/)).toBeVisible()
     await expect(costField(editDialog)).toHaveCount(0)
-    await expect(editDialog.locator('input[type="number"]')).toHaveCount(1) // paid amount only
+    // Paid amount only: the one money input left, found through its sibling label.
+    await expect(editDialog.locator('input[inputmode="decimal"]')).toHaveCount(1)
+    await expect(
+      editDialog
+        .locator('label', { hasText: /^Monto abonado \(\$\)$/ })
+        .locator('xpath=following-sibling::input[1]')
+    ).toHaveCount(1)
     const recorded = editDialog.locator('span', { hasText: /^Cobro de la consulta$/ }).locator('xpath=..')
     await expect(recorded).toHaveCount(1)
     await expect(recorded).toContainText(money(2000))

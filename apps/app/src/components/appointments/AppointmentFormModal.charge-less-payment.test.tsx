@@ -141,13 +141,13 @@ async function waitForOptionsLoaded() {
 function getPaidAmountInput() {
   const container = screen.getByText('Monto abonado ($)').parentElement
   if (!container) throw new Error('No paidAmount container found')
-  return within(container).getByRole('spinbutton') as HTMLInputElement
+  return within(container).getByRole('textbox') as HTMLInputElement
 }
 
 function getCostInput() {
   const container = screen.getByText('Cobro de la consulta ($)').parentElement
   if (!container) throw new Error('No cost container found')
-  return within(container).getByRole('spinbutton') as HTMLInputElement
+  return within(container).getByRole('textbox') as HTMLInputElement
 }
 
 const warningText = () => i18n.t('appointments.form.paidWithoutChargeWarning')

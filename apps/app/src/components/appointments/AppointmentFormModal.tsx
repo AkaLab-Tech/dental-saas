@@ -3,6 +3,8 @@ import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { isBudgetAssociable } from '@dental/shared'
+import { moneySchema, parseMoneyInput } from '@/lib/money-input'
+import { MoneyInput } from '@/components/ui/MoneyInput'
 import { useTranslation } from 'react-i18next'
 import { X, Loader2, Calendar, Clock, User, Stethoscope, AlertCircle, ClipboardList } from 'lucide-react'
 import type {
@@ -67,8 +69,14 @@ const APPOINTMENT_STATUSES: AppointmentStatus[] = [
   'RESCHEDULED',
 ]
 
+// 0 for empty or unreadable text, for the live charge hints only.
+const moneyValue = (raw: string | undefined): number => {
+  const parsed = parseMoneyInput(raw)
+  return parsed.kind === 'ok' ? parsed.value : 0
+}
+
 // Input schema (before transform)
-const appointmentFormSchemaInput = z.object({
+const createAppointmentFormSchema = (moneyInvalidMessage: string) => z.object({
   patientId: z.string().min(1, 'El paciente es requerido'),
   doctorId: z.string().min(1, 'El doctor es requerido'),
   date: z.string().min(1, 'La fecha es requerida'),
@@ -76,8 +84,8 @@ const appointmentFormSchemaInput = z.object({
   endTime: z.string().min(1, 'La hora de fin es requerida'),
   type: z.string().optional(),
   notes: z.string().optional(),
-  cost: z.string().optional(),
-  paidAmount: z.string().optional(),
+  cost: moneySchema({ invalidMessage: moneyInvalidMessage, optional: true }),
+  paidAmount: moneySchema({ invalidMessage: moneyInvalidMessage, optional: true }).optional(),
   status: z.enum(['SCHEDULED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'NO_SHOW', 'RESCHEDULED']).optional(),
 }).refine((data) => {
   if (data.startTime && data.endTime) {
@@ -89,7 +97,7 @@ const appointmentFormSchemaInput = z.object({
   path: ['endTime'],
 })
 
-type FormData = z.input<typeof appointmentFormSchemaInput>
+type FormData = z.input<ReturnType<typeof createAppointmentFormSchema>>
 
 interface AppointmentFormModalProps {
   isOpen: boolean
@@ -222,7 +230,7 @@ export function AppointmentFormModal({
     control,
     formState: { errors, isSubmitting, dirtyFields },
   } = useForm<FormData>({
-    resolver: zodResolver(appointmentFormSchemaInput),
+    resolver: zodResolver(createAppointmentFormSchema(t('common.moneyInvalid'))),
     defaultValues: {
       patientId: '',
       doctorId: '',
@@ -240,7 +248,7 @@ export function AppointmentFormModal({
   const watchedPatientId = watch('patientId')
   const watchedType = watch('type')
   const watchedStartTime = watch('startTime')
-  const paidEntered = Number(watch('paidAmount')) > 0
+  const paidEntered = moneyValue(watch('paidAmount')) > 0
   // The cost input exists only for a visit with no work: work is billed by its
   // budget items, and a stored cost is shown read-only instead (#629).
   const visitHasWork =
@@ -248,7 +256,7 @@ export function AppointmentFormModal({
   const showCostInput = !visitHasWork
   // With the input hidden, the stored cost is still the visit's charge.
   const hasTypedCharge = showCostInput
-    ? Number(watch('cost')) > 0
+    ? moneyValue(watch('cost')) > 0
     : Number(appointment?.cost ?? 0) > 0
   const hasItemCharge = !!executedSummary && executedSummary.cost > 0
   const chargeKnown = !executedLoading && !executedUnavailable
@@ -290,29 +298,12 @@ export function AppointmentFormModal({
     }
   }
 
-  // True while the cost input holds text the browser could not parse as a
-  // number. Its DOM value is '' in that state (HTML value sanitization) while
-  // the operator still sees her own figure, so submitting would send a
-  // clearing `cost: null` for a figure nobody meant to erase (#713).
-  const [costBadInput, setCostBadInput] = useState(false)
-
   // Reset form once per modal-open for a given appointment identity. Must NOT
   // depend on loadingOptions: that flag flips true->false when getDoctors()
   // resolves, and re-running reset() on that transition would wipe out
   // whatever the user already typed/selected (patient, budget items) while
   // the doctors list was still loading.
   const resetIdentityRef = useRef<string | null>(null)
-  const costInputRef = useRef<HTMLInputElement | null>(null)
-
-  // Re-reads the input's live validity. A number input leaving badInput by
-  // deleting its unparseable text emits no React onChange (value tracking sees
-  // '' before and after), so the cached flag and the clear gesture are
-  // reconciled here from the DOM, on input events and on submit (#713).
-  const syncCostBadInput = (input: HTMLInputElement): boolean => {
-    const badInput = input.validity?.badInput ?? false
-    setCostBadInput(badInput)
-    return badInput
-  }
 
   useEffect(() => {
     if (!isOpen) {
@@ -323,7 +314,6 @@ export function AppointmentFormModal({
     const identity = appointment?.id ?? 'new'
     if (resetIdentityRef.current === identity) return
     resetIdentityRef.current = identity
-    setCostBadInput(false)
 
     if (appointment) {
       const startDate = new Date(appointment.startTime)
@@ -543,11 +533,15 @@ export function AppointmentFormModal({
     }
   }
 
-  const costField = register('cost')
-
   if (!isOpen) return null
 
   const handleFormSubmit = async (data: FormData) => {
+    // The schema already refused unreadable figures; empty means not typed.
+    const costParsed = parseMoneyInput(data.cost)
+    const costValue = costParsed.kind === 'ok' ? costParsed.value : undefined
+    const paidParsed = parseMoneyInput(data.paidAmount)
+    const paidValue = paidParsed.kind === 'ok' ? paidParsed.value : undefined
+
     // Combine date and time into ISO strings
     const startDateTime = new Date(`${data.date}T${data.startTime}:00`)
     const endDateTime = new Date(`${data.date}T${data.endTime}:00`)
@@ -563,10 +557,10 @@ export function AppointmentFormModal({
       // cleared by omission and a figure typed before ticking work is dropped.
       // With the input shown, an emptied field on edit sends null to clear it;
       // "0" is a truthy string and still sends the number 0.
-      ...(showCostInput && { cost: data.cost ? parseFloat(data.cost) : isEditing ? null : undefined }),
+      ...(showCostInput && { cost: costValue !== undefined ? costValue : isEditing ? null : undefined }),
       // No default value + register()'s `disabled` excluding locked fields
       // from RHF's data means only an operator-typed amount is ever sent.
-      paidAmount: data.paidAmount ? parseFloat(data.paidAmount) : undefined,
+      paidAmount: paidValue,
       status: data.status || undefined,
       // Edit always sends the current selection as the replace-set (an empty
       // array unassociates everything); create only sends it when non-empty.
@@ -632,20 +626,7 @@ export function AppointmentFormModal({
           )}
 
           {/* Form */}
-          {/* noValidate suppresses the browser's own badInput block, so the
-              cost field's one is enforced here instead (#713): the form schema
-              sees only the sanitized '' and cannot tell it from a clear. */}
-          <form
-            noValidate
-            onSubmit={(e) => {
-              const costInput = costInputRef.current
-              if (costInput && syncCostBadInput(costInput)) {
-                e.preventDefault()
-                return
-              }
-              return handleSubmit(handleFormSubmit)(e)
-            }}
-          >
+          <form noValidate onSubmit={handleSubmit(handleFormSubmit)}>
             <div className="px-6 py-4 space-y-6 max-h-[calc(100vh-200px)] overflow-y-auto">
               {/* Patient and Doctor */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -805,34 +786,13 @@ export function AppointmentFormModal({
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       {t('appointments.form.cost')} ($)
                     </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      {...costField}
-                      ref={(el) => {
-                        costInputRef.current = el
-                        costField.ref(el)
-                      }}
-                      onChange={(e) => {
-                        // Text the browser cannot parse as a number at all (a
-                        // lone "-", or a lone "," in an es-* locale) reaches this
-                        // handler as an empty value with badInput set. The
-                        // submit below refuses it (#713). An es-UY
-                        // "1.500,00" is explicitly NOT this case: it sanitizes to
-                        // 1.5 with badInput false and submits that figure, which
-                        // is the separate defect #726.
-                        syncCostBadInput(e.target)
-                        return costField.onChange(e)
-                      }}
-                      onInput={(e) => syncCostBadInput(e.currentTarget)}
+                    <MoneyInput
+                      {...register('cost')}
                       placeholder="0.00"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     />
-                    {costBadInput && (
-                      <p className="mt-1 text-sm text-red-600">
-                        {t('appointments.form.costInvalid')}
-                      </p>
+                    {errors.cost && (
+                      <p className="mt-1 text-sm text-red-600">{errors.cost.message}</p>
                     )}
                     <p className="mt-1 text-xs text-gray-500">
                       {t('appointments.form.costWorkHint')}
@@ -858,14 +818,14 @@ export function AppointmentFormModal({
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     {t('appointments.form.paidAmount')} ($)
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <MoneyInput
                     {...register('paidAmount', { disabled: paidAmountLocked })}
                     placeholder="0.00"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
                   />
+                  {errors.paidAmount && (
+                    <p className="mt-1 text-sm text-red-600">{errors.paidAmount.message}</p>
+                  )}
                   {hasRecordedPaidAmount && isAlreadyPaid ? (
                     <p className="mt-1 text-xs text-gray-500">
                       {t('appointments.form.alreadyPaidHint')}

@@ -138,7 +138,7 @@ async function waitForOptionsLoaded() {
 function getPaidAmountInput() {
   const container = screen.getByText('Monto abonado ($)').parentElement
   if (!container) throw new Error('No paidAmount container found')
-  return within(container).getByRole('spinbutton') as HTMLInputElement
+  return within(container).getByRole('textbox') as HTMLInputElement
 }
 
 
