@@ -5,7 +5,7 @@ import { useAppointmentsStore } from '@/stores/appointments.store'
 import { AppointmentCard } from '@/components/appointments/AppointmentCard'
 import { AppointmentFormModal } from '@/components/appointments/AppointmentFormModal'
 import { AppointmentCompleteModal } from '@/components/appointments/AppointmentCompleteModal'
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { DeleteAppointmentConfirm } from '@/components/appointments/DeleteAppointmentConfirm'
 import { Can } from '@/components/auth/Can'
 import { Permission } from '@dental/shared'
 import type { Appointment, CreateAppointmentData, UpdateAppointmentData, AppointmentStatus } from '@/lib/appointment-api'
@@ -465,16 +465,11 @@ export function AppointmentsPage() {
       />
 
       {/* Delete Confirmation */}
-      <ConfirmDialog
-        isOpen={!!appointmentToDelete}
+      <DeleteAppointmentConfirm
+        appointment={appointmentToDelete}
         onClose={() => setAppointmentToDelete(null)}
         onConfirm={handleConfirmDelete}
-        title={t('appointments.cancelAppointment')}
-        message={t('appointments.confirmCancel')}
-        confirmText={t('appointments.cancelAppointment')}
-        cancelText={t('appointments.keep')}
-        variant="danger"
-        isLoading={isDeleting}
+        isDeleting={isDeleting}
       />
 
       {/* Complete Confirmation */}

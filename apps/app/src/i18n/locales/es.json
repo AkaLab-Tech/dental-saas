@@ -384,7 +384,15 @@
     "noAppointments": "No hay citas para este período",
     "addAppointment": "Agregar Cita",
     "cancelAppointment": "Cancelar Cita",
-    "confirmCancel": "¿Estás seguro de que deseas cancelar esta cita? La cita será marcada como cancelada pero podrá ser restaurada posteriormente.",
+    "deleteConfirm": {
+      "message": "La cita se quita de la agenda. Podés restaurarla desde Citas, con «Mostrar canceladas» tildado.",
+      "checking": "Revisando si en esta cita hay trabajos realizados…",
+      "executedTitle": "En esta cita se realizaron estos trabajos:",
+      "keepsBilling": "Siguen cobrándose en la cuenta del paciente aunque borres la cita.",
+      "costStopsBilling": "El costo escrito en la cita deja de cobrarse; esos trabajos se cobran por su precio del presupuesto.",
+      "doNotRecreate": "No la borres para volver a cargarla: el trabajo se cobraría dos veces. Si hay que cambiar el día, la hora o el costo, usá Editar.",
+      "checkFailed": "No se pudo comprobar si esta cita tiene trabajos realizados."
+    },
     "keep": "Mantener",
     "restore": "Restaurar",
     "markCompleted": "Marcar completada",

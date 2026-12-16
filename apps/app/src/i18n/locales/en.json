@@ -384,7 +384,15 @@
     "noAppointments": "No appointments for this period",
     "addAppointment": "Add Appointment",
     "cancelAppointment": "Cancel Appointment",
-    "confirmCancel": "Are you sure you want to cancel this appointment? The appointment will be marked as cancelled but can be restored later.",
+    "deleteConfirm": {
+      "message": "The appointment is removed from the agenda. You can restore it from Appointments by ticking \"Show cancelled\".",
+      "checking": "Checking whether work was done at this appointment…",
+      "executedTitle": "These works were done at this appointment:",
+      "keepsBilling": "They keep being billed to the patient's account even if you delete the appointment.",
+      "costStopsBilling": "The cost typed on the appointment stops being billed; these works are billed at their budget price instead.",
+      "doNotRecreate": "Do not delete it to enter it again: the work would be billed twice. If the day, the time or the cost needs changing, use Edit.",
+      "checkFailed": "Could not check whether this appointment has work done."
+    },
     "keep": "Keep",
     "restore": "Restore",
     "markCompleted": "Mark as completed",

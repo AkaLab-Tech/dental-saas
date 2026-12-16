@@ -1,4 +1,4 @@
-import { useEffect, useCallback } from 'react'
+import { useEffect, useCallback, type ReactNode } from 'react'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 
 interface ConfirmDialogProps {
@@ -7,10 +7,12 @@ interface ConfirmDialogProps {
   onConfirm: () => void
   title: string
   message: string
+  children?: ReactNode
   confirmText?: string
   cancelText?: string
   variant?: 'danger' | 'warning' | 'info'
   isLoading?: boolean
+  confirmDisabled?: boolean
 }
 
 export function ConfirmDialog({
@@ -19,10 +21,12 @@ export function ConfirmDialog({
   onConfirm,
   title,
   message,
+  children,
   confirmText = 'Confirmar',
   cancelText = 'Cancelar',
   variant = 'danger',
   isLoading = false,
+  confirmDisabled = false,
 }: ConfirmDialogProps) {
   // Handle Escape key
   const handleKeyDown = useCallback(
@@ -93,6 +97,7 @@ export function ConfirmDialog({
               <p id="confirm-dialog-description" className="mt-2 text-sm text-gray-600">
                 {message}
               </p>
+              {children}
             </div>
           </div>
 
@@ -109,7 +114,7 @@ export function ConfirmDialog({
             <button
               type="button"
               onClick={onConfirm}
-              disabled={isLoading}
+              disabled={isLoading || confirmDisabled}
               className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-50 transition-colors ${styles.button}`}
             >
               {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
