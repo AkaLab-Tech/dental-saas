@@ -207,7 +207,11 @@ export const useBudgetsStore = create<BudgetsState>((set) => ({
         error:
           code === 'ITEM_EXECUTED_REQUIRES_LINK'
             ? i18n.t('budgets.errors.itemExecutedRequiresLink')
-            : error instanceof Error
+            : code === 'ITEM_EXECUTED_CANNOT_BE_CANCELLED'
+              ? i18n.t('budgets.errors.itemExecutedCannotBeCancelled')
+              : code === 'ITEM_EXECUTED_ONLY_BACK_TO_PENDING'
+                ? i18n.t('budgets.errors.itemExecutedOnlyBackToPending')
+                : error instanceof Error
               ? error.message
               : 'Error al actualizar el ítem',
         loading: false,

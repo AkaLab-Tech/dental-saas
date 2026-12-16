@@ -1178,6 +1178,94 @@ describe('Budgets routes', () => {
         expect((await itemInDb(itemA.id)).status).toBe('SCHEDULED')
       })
     })
+
+    /**
+     * Task #688 part 3: executed work cannot be cancelled; only Pendiente undoes
+     * it. The route maps both refusals to 409 with their code.
+     */
+    describe('Task #688 part 3: executed work is cancelled by no one, undone only through Pendiente', () => {
+      const patchItem = (budgetId: string, itemId: string, body: Record<string, unknown>) =>
+        api()
+          .patch(`/api/budgets/${budgetId}/items/${itemId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(body)
+
+      async function executedItem() {
+        const budget = await createBudgetWithTwoItems()
+        const itemA = budget.items.find((i) => i.description === 'A')!
+        await linkExecuted(itemA.id)
+        await prisma.budgetItem.update({ where: { id: itemA.id }, data: { status: 'EXECUTED' } })
+        return { budget, itemA }
+      }
+      const linkCount = (itemId: string) =>
+        prisma.budgetItemAppointment.count({ where: { budgetItemId: itemId, role: 'EXECUTED' } })
+
+      it('U-1 - CANCELLED on an EXECUTED line is 409 ITEM_EXECUTED_CANNOT_BE_CANCELLED and the line stays EXECUTED with its link', async () => {
+        const { budget, itemA } = await executedItem()
+
+        const res = await patchItem(budget.id, itemA.id, { status: 'CANCELLED' })
+
+        expect(res.status).toBe(409)
+        expect(res.body.code).toBe('ITEM_EXECUTED_CANNOT_BE_CANCELLED')
+        expect(res.body.error).toBe(
+          'An executed item cannot be cancelled; if it was marked by mistake, set it back to pending'
+        )
+        expect(
+          (await prisma.budgetItem.findUniqueOrThrow({ where: { id: itemA.id } })).status
+        ).toBe('EXECUTED')
+        expect(await linkCount(itemA.id)).toBe(1)
+      })
+
+      it.each(['SCHEDULED', 'IN_PROGRESS'])(
+        'U-1 - %s on an EXECUTED line is 409 ITEM_EXECUTED_ONLY_BACK_TO_PENDING',
+        async (status) => {
+          const { budget, itemA } = await executedItem()
+
+          const res = await patchItem(budget.id, itemA.id, { status })
+
+          expect(res.status).toBe(409)
+          expect(res.body.code).toBe('ITEM_EXECUTED_ONLY_BACK_TO_PENDING')
+          expect(res.body.error).toBe('An executed item can only be set back to pending')
+        }
+      )
+
+      it('U-3 - a never-executed line can still be CANCELLED through the route', async () => {
+        const budget = await createBudgetWithTwoItems()
+        const itemB = budget.items.find((i) => i.description === 'B')!
+
+        const res = await patchItem(budget.id, itemB.id, { status: 'CANCELLED' })
+
+        expect(res.status).toBe(200)
+        expect(
+          res.body.data.items.find((i: { id: string }) => i.id === itemB.id).status
+        ).toBe('CANCELLED')
+      })
+
+      it('U-4 - PENDING on an EXECUTED line is 200, the line is PENDING and its EXECUTED link is gone', async () => {
+        const { budget, itemA } = await executedItem()
+
+        const res = await patchItem(budget.id, itemA.id, { status: 'PENDING' })
+
+        expect(res.status).toBe(200)
+        expect(
+          res.body.data.items.find((i: { id: string }) => i.id === itemA.id).status
+        ).toBe('PENDING')
+        expect(await linkCount(itemA.id)).toBe(0)
+      })
+
+      it('U-6 - editing the description and price of an EXECUTED line is 200 and keeps its link', async () => {
+        const { budget, itemA } = await executedItem()
+
+        const res = await patchItem(budget.id, itemA.id, {
+          description: 'A revisada',
+          unitPrice: 130,
+          status: 'EXECUTED',
+        })
+
+        expect(res.status).toBe(200)
+        expect(await linkCount(itemA.id)).toBe(1)
+      })
+    })
   })
 
   // --------------------------------------------------------------------------

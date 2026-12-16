@@ -466,4 +466,63 @@ describe('budgets.store', () => {
       expect(useBudgetsStore.getState().error).toBe('Request failed with status code 404')
     })
   })
+  // Task #688 part 3: the API refuses to cancel (or reschedule) executed work
+  // with 409 and a code; the clinic must read the remedy, not axios' prose.
+  describe('a refused change of executed work (#688 part 3): the clinic reads the remedy', () => {
+    const CANCEL_ES =
+      'Un trabajo ya realizado no se puede cancelar. Si se marcó por error, volvelo a Pendiente.'
+    const ONLY_PENDING_ES = 'Un trabajo ya realizado solo se puede volver a Pendiente.'
+    const CONFIRM_ES =
+      'Si lo volvés a Pendiente, se quita el trabajo realizado y su cobro de la cuenta del paciente.'
+
+    function conflict(data: Record<string, unknown>) {
+      const error = new Error('Request failed with status code 409')
+      return Object.assign(error, { response: { status: 409, data: { success: false, ...data } } })
+    }
+
+    beforeEach(async () => {
+      await i18n.changeLanguage('es')
+    })
+
+    async function attempt(status: 'CANCELLED' | 'SCHEDULED') {
+      await expect(
+        useBudgetsStore.getState().updateItem('budget-1', 'item-1', { status })
+      ).rejects.toThrow()
+    }
+
+    it('U-1 - ITEM_EXECUTED_CANNOT_BE_CANCELLED sets the exact Spanish refusal, whatever the prose says', async () => {
+      vi.mocked(apiUpdateBudgetItem).mockRejectedValue(
+        conflict({ error: 'reworded', code: 'ITEM_EXECUTED_CANNOT_BE_CANCELLED' })
+      )
+      await attempt('CANCELLED')
+      expect(useBudgetsStore.getState().error).toBe(CANCEL_ES)
+    })
+
+    it('U-1 - ITEM_EXECUTED_ONLY_BACK_TO_PENDING sets its own Spanish message, distinct from the cancel one', async () => {
+      vi.mocked(apiUpdateBudgetItem).mockRejectedValue(
+        conflict({ code: 'ITEM_EXECUTED_ONLY_BACK_TO_PENDING' })
+      )
+      await attempt('SCHEDULED')
+      expect(useBudgetsStore.getState().error).toBe(ONLY_PENDING_ES)
+      expect(useBudgetsStore.getState().error).not.toBe(CANCEL_ES)
+    })
+
+    it('U-1 - the cancel refusal exists in English and Arabic locales, not as the raw key', async () => {
+      vi.mocked(apiUpdateBudgetItem).mockRejectedValue(
+        conflict({ code: 'ITEM_EXECUTED_CANNOT_BE_CANCELLED' })
+      )
+      for (const lng of ['en', 'ar']) {
+        await i18n.changeLanguage(lng)
+        await attempt('CANCELLED')
+        const msg = useBudgetsStore.getState().error
+        expect(msg).not.toBe('budgets.errors.itemExecutedCannotBeCancelled')
+        expect(msg).not.toBe(CANCEL_ES)
+        expect(msg).toBeTruthy()
+      }
+    })
+
+    it('the Spanish undo-confirmation text is exactly the agreed sentence', async () => {
+      expect(i18n.t('budgets.items.undoExecutedConfirm')).toBe(CONFIRM_ES)
+    })
+  })
 })
