@@ -85,6 +85,15 @@ const BUDGET_ERROR_MAP: Record<BudgetErrorCode, { status: number; message: strin
     message:
       'Budget item cannot be marked executed without an executed appointment link; schedule it in an appointment and confirm the execution there',
   },
+  ITEM_EXECUTED_CANNOT_BE_CANCELLED: {
+    status: 409,
+    message:
+      'An executed item cannot be cancelled; if it was marked by mistake, set it back to pending',
+  },
+  ITEM_EXECUTED_ONLY_BACK_TO_PENDING: {
+    status: 409,
+    message: 'An executed item can only be set back to pending',
+  },
   INVALID_STATUS_TRANSITION: { status: 400, message: 'Invalid status transition' },
 }
 

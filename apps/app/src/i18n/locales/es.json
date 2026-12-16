@@ -882,6 +882,8 @@
       "title": "Ítems",
       "addItem": "Agregar ítem",
       "removeItem": "Quitar",
+      "undoExecutedTitle": "Volver a Pendiente",
+      "undoExecutedConfirm": "Si lo volvés a Pendiente, se quita el trabajo realizado y su cobro de la cuenta del paciente.",
       "description": "Descripción",
       "descriptionPlaceholder": "Ej: Extracción molar superior",
       "toothNumber": "Diente",
@@ -919,6 +921,8 @@
       "shareFailed": "No se pudo generar el enlace para compartir",
       "hasExecutedItems": "No se puede volver a borrador: el presupuesto tiene ítems ejecutados. Cancela el presupuesto en su lugar.",
       "itemExecutedRequiresLink": "No se puede marcar el ítem como ejecutado desde el presupuesto: agendá el ítem en una cita y confirmá ahí que se ejecutó.",
+      "itemExecutedCannotBeCancelled": "Un trabajo ya realizado no se puede cancelar. Si se marcó por error, volvelo a Pendiente.",
+      "itemExecutedOnlyBackToPending": "Un trabajo ya realizado solo se puede volver a Pendiente.",
       "hasBilledItems": "No se puede eliminar: el presupuesto tiene ítems ejecutados que ya se cobran. Cancela el presupuesto en lugar de eliminarlo.",
       "hasReservedAdvance": "No se puede eliminar: el presupuesto tiene una entrega reservada. Cancela el presupuesto en lugar de eliminarlo."
     }

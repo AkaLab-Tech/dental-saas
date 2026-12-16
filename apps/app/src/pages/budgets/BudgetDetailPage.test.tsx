@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { Mock } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import BudgetDetailPage from './BudgetDetailPage'
 import { useBudgetsStore } from '@/stores/budgets.store'
@@ -369,17 +369,12 @@ describe('BudgetDetailPage — the item-edit card (#675)', () => {
     return updateItem
   }
 
-  it('#677 G1 - an EXECUTED item editor shows EXECUTED selected, with the full lifecycle in order', () => {
+  it('#677 G1 (#688 part 3) - an EXECUTED item editor shows EXECUTED selected and offers only PENDING and EXECUTED', () => {
     openExecutedItemEditor()
     const sel = itemStatusSelect()
     expect(sel.value).toBe('EXECUTED')
-    expect(optionValues(sel)).toEqual([
-      'PENDING',
-      'SCHEDULED',
-      'IN_PROGRESS',
-      'EXECUTED',
-      'CANCELLED',
-    ])
+    expect(optionValues(sel)).toEqual(['PENDING', 'EXECUTED'])
+    expect(optionValues(sel)).not.toContain('CANCELLED')
   })
 
   it.each(['SCHEDULED', 'IN_PROGRESS', 'CANCELLED'] as const)(
@@ -395,19 +390,49 @@ describe('BudgetDetailPage — the item-edit card (#675)', () => {
     }
   )
 
-  it('#677 G4 - saving an EXECUTED item without touching the status keeps EXECUTED', async () => {
+  it('#677 G4 - saving an EXECUTED item without touching the status sends no status, so it stays EXECUTED', async () => {
     const updateItem = openExecutedItemEditor()
     fireEvent.change(screen.getByDisplayValue('Cleaning'), { target: { value: 'Cleaning x2' } })
     fireEvent.click(screen.getByText('common.save'))
 
     await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
-    expect(updateItem.mock.calls[0][2]).toMatchObject({
-      description: 'Cleaning x2',
-      status: 'EXECUTED',
-    })
+    expect(updateItem.mock.calls[0][2]).toMatchObject({ description: 'Cleaning x2' })
+    expect(updateItem.mock.calls[0][2]).not.toHaveProperty('status')
   })
 
-  it('#677 G5 - an EXECUTED item can go to PENDING and back to EXECUTED within one session', async () => {
+  it('#688 part 3 - a description-only save of a legacy PENDING line sends no status', async () => {
+    const updateItem = vi.fn().mockResolvedValue(undefined)
+    mockStoreWith({
+      currentBudget: makeBudget({ items: [makeItem({ status: 'PENDING' })] }),
+      updateItem,
+    })
+    renderPage()
+    openItemEditor()
+    fireEvent.change(screen.getByDisplayValue('Cleaning'), { target: { value: 'Cleaning x2' } })
+    fireEvent.click(screen.getByText('common.save'))
+
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+    expect(updateItem.mock.calls[0][2]).toMatchObject({ description: 'Cleaning x2' })
+    expect(updateItem.mock.calls[0][2]).not.toHaveProperty('status')
+    expect(screen.queryByText('budgets.items.undoExecutedConfirm')).not.toBeInTheDocument()
+  })
+
+  it('#688 part 3 - a real status change still sends the status', async () => {
+    const updateItem = vi.fn().mockResolvedValue(undefined)
+    mockStoreWith({
+      currentBudget: makeBudget({ items: [makeItem({ status: 'PENDING' })] }),
+      updateItem,
+    })
+    renderPage()
+    openItemEditor()
+    fireEvent.change(itemStatusSelect(), { target: { value: 'SCHEDULED' } })
+    fireEvent.click(screen.getByText('common.save'))
+
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+    expect(updateItem.mock.calls[0][2]).toMatchObject({ status: 'SCHEDULED' })
+  })
+
+  it('#677 G5 (#688 part 3) - an EXECUTED item can go to PENDING and back to EXECUTED within one session, with no dialog when it ends EXECUTED', async () => {
     const updateItem = openExecutedItemEditor()
     const sel = itemStatusSelect()
 
@@ -420,7 +445,54 @@ describe('BudgetDetailPage — the item-edit card (#675)', () => {
     fireEvent.click(screen.getByText('common.save'))
 
     await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
-    expect(updateItem.mock.calls[0][2]).toMatchObject({ status: 'EXECUTED' })
+    expect(updateItem.mock.calls[0][2]).not.toHaveProperty('status')
+    expect(screen.queryByText('budgets.items.undoExecutedConfirm')).not.toBeInTheDocument()
+  })
+
+  it('#688 U-4 - saving an EXECUTED line as PENDING opens the confirm dialog first and saves nothing yet', async () => {
+    const updateItem = openExecutedItemEditor()
+    fireEvent.change(itemStatusSelect(), { target: { value: 'PENDING' } })
+    fireEvent.click(screen.getByText('common.save'))
+
+    expect(await screen.findByText('budgets.items.undoExecutedConfirm')).toBeInTheDocument()
+    expect(screen.getByText('budgets.items.undoExecutedTitle')).toBeInTheDocument()
+    expect(updateItem).not.toHaveBeenCalled()
+  })
+
+  it('#688 U-4 - confirming the dialog saves the line as PENDING', async () => {
+    const updateItem = openExecutedItemEditor()
+    fireEvent.change(itemStatusSelect(), { target: { value: 'PENDING' } })
+    fireEvent.click(screen.getByText('common.save'))
+    await screen.findByText('budgets.items.undoExecutedConfirm')
+
+    fireEvent.click(screen.getByText('common.confirm'))
+
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+    expect(updateItem.mock.calls[0][2]).toMatchObject({ status: 'PENDING' })
+  })
+
+  it('#688 U-4 - cancelling the dialog saves nothing and closes it', async () => {
+    const updateItem = openExecutedItemEditor()
+    fireEvent.change(itemStatusSelect(), { target: { value: 'PENDING' } })
+    fireEvent.click(screen.getByText('common.save'))
+    await screen.findByText('budgets.items.undoExecutedConfirm')
+
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByText('common.cancel'))
+
+    expect(updateItem).not.toHaveBeenCalled()
+    expect(screen.queryByText('budgets.items.undoExecutedConfirm')).not.toBeInTheDocument()
+  })
+
+  it('#688 vacuity - a PENDING line saved as CANCELLED opens no dialog and saves at once', async () => {
+    const updateItem = vi.fn().mockResolvedValue(undefined)
+    mockStoreWith({ updateItem })
+    renderPage()
+    openItemEditor()
+    fireEvent.change(itemStatusSelect(), { target: { value: 'CANCELLED' } })
+    fireEvent.click(screen.getByText('common.save'))
+
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('budgets.items.undoExecutedConfirm')).not.toBeInTheDocument()
   })
 
   it('G6 - a refused item save shows the store error, not the axios message', async () => {

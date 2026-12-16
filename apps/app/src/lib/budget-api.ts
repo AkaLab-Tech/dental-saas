@@ -288,6 +288,8 @@ const ITEM_STATUS_LIFECYCLE = [
 export function getSettableItemStatuses(
   item: Pick<BudgetItem, 'status'>
 ): BudgetItemStatus[] {
+  // Executed work cannot be cancelled; only Pendiente undoes it (#688).
+  if (item.status === 'EXECUTED') return ['PENDING', 'EXECUTED']
   return ITEM_STATUS_LIFECYCLE.filter((s) => s !== 'EXECUTED' || item.status === 'EXECUTED')
 }
 

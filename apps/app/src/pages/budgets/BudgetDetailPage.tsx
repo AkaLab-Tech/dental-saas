@@ -89,6 +89,7 @@ export default function BudgetDetailPage() {
   const [newItemDraft, setNewItemDraft] = useState<ItemDraftInput>(EMPTY_ITEM_INPUT)
   const [showAddItem, setShowAddItem] = useState(false)
   const [itemToDelete, setItemToDelete] = useState<BudgetItem | null>(null)
+  const [confirmUndoExecuted, setConfirmUndoExecuted] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [invalidPriceField, setInvalidPriceField] = useState<'edit' | 'new' | null>(null)
   const [actionLoading, setActionLoading] = useState(false)
@@ -184,8 +185,13 @@ export default function BudgetDetailPage() {
     setItemDraft(null)
   }
 
-  const handleSaveItem = async () => {
+  const handleSaveItem = async (confirmed = false) => {
     if (!editingItemId || !itemDraft) return
+    const original = currentBudget?.items.find((i) => i.id === editingItemId)
+    if (!confirmed && original?.status === 'EXECUTED' && itemDraft.status === 'PENDING') {
+      setConfirmUndoExecuted(true)
+      return
+    }
     const price = parseMoneyInput(itemDraft.unitPrice)
     if (price.kind !== 'ok') {
       setActionError(t('common.moneyInvalid'))
@@ -196,12 +202,13 @@ export default function BudgetDetailPage() {
     setActionError(null)
     setInvalidPriceField(null)
     try {
+      setConfirmUndoExecuted(false)
       await updateItem(budgetId, editingItemId, {
         description: itemDraft.description,
         toothNumber: itemDraft.toothNumber?.trim() ? itemDraft.toothNumber.trim() : null,
         quantity: Number(itemDraft.quantity),
         unitPrice: price.value,
-        status: itemDraft.status,
+        ...(itemDraft.status !== original?.status ? { status: itemDraft.status } : {}),
       })
       cancelEditItem()
     } catch (e) {
@@ -609,7 +616,7 @@ export default function BudgetDetailPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={handleSaveItem}
+                        onClick={() => handleSaveItem()}
                         disabled={actionLoading}
                         className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
                       >
@@ -758,6 +765,18 @@ export default function BudgetDetailPage() {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmUndoExecuted}
+        onClose={() => !actionLoading && setConfirmUndoExecuted(false)}
+        onConfirm={() => handleSaveItem(true)}
+        title={t('budgets.items.undoExecutedTitle')}
+        message={t('budgets.items.undoExecutedConfirm')}
+        confirmText={t('common.confirm')}
+        cancelText={t('common.cancel')}
+        variant="warning"
+        isLoading={actionLoading}
+      />
 
       <ConfirmDialog
         isOpen={!!itemToDelete}

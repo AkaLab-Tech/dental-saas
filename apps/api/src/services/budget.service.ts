@@ -8,6 +8,7 @@ import {
   type BudgetMoney,
   type BudgetVisit,
 } from './budget-money.service.js'
+import { recalculatePaidStatus } from './payment.service.js'
 
 const BUDGET_ITEM_SELECT = {
   id: true,
@@ -78,6 +79,8 @@ export type BudgetErrorCode =
   | 'HAS_RESERVED_ADVANCE'
   | 'ITEM_NOT_FOUND'
   | 'ITEM_EXECUTED_REQUIRES_LINK'
+  | 'ITEM_EXECUTED_CANNOT_BE_CANCELLED'
+  | 'ITEM_EXECUTED_ONLY_BACK_TO_PENDING'
   | 'INVALID_STATUS_TRANSITION'
 
 export interface BudgetItemInput {
@@ -510,11 +513,29 @@ export async function updateBudgetItem(
       quantity: true,
       unitPrice: true,
       status: true,
-      appointments: { where: { role: 'EXECUTED' }, select: { id: true }, take: 1 },
+      budget: { select: { patientId: true } },
+      appointments: { where: { role: 'EXECUTED' }, select: { id: true } },
     },
   })
 
   if (!item) return { success: false, code: 'ITEM_NOT_FOUND' }
+
+  // Executed work (status EXECUTED, or any EXECUTED link, live or on a deleted visit) cannot be
+  // cancelled or sent back to an active state; the only way out is Pendiente, which undoes it.
+  const isExecuted = item.status === 'EXECUTED' || item.appointments.length > 0
+  // A client that re-sends the status it already has is editing other fields, not changing it.
+  const statusChanges = input.status !== undefined && input.status !== item.status
+  const undoExecution = isExecuted && statusChanges && input.status === 'PENDING'
+  if (isExecuted && statusChanges && input.status === 'CANCELLED') {
+    return { success: false, code: 'ITEM_EXECUTED_CANNOT_BE_CANCELLED' }
+  }
+  if (
+    isExecuted &&
+    statusChanges &&
+    (input.status === 'SCHEDULED' || input.status === 'IN_PROGRESS')
+  ) {
+    return { success: false, code: 'ITEM_EXECUTED_ONLY_BACK_TO_PENDING' }
+  }
 
   // An item only becomes EXECUTED through an appointment, which is what creates the charge.
   // Items already EXECUTED are exempt: production holds rows that reached that status before
@@ -544,7 +565,17 @@ export async function updateBudgetItem(
   if (input.order !== undefined) data.order = input.order
   if (input.status !== undefined) data.status = input.status
 
+  const removedLinkIds = item.appointments.map((link) => link.id)
   const result = await prisma.$transaction(async (tx) => {
+    if (undoExecution) {
+      await tx.budgetItemAppointment.deleteMany({
+        where: { budgetItemId: itemId, role: 'EXECUTED' },
+      })
+      await tx.budgetItemAppointment.updateMany({
+        where: { budgetItemId: itemId, role: 'SCHEDULED', outcome: 'EXECUTED' },
+        data: { outcome: null },
+      })
+    }
     await tx.budgetItem.update({ where: { id: itemId }, data })
     await recalculateBudgetAggregates(tx, budgetId)
     return tx.budget.findUniqueOrThrow({
@@ -552,6 +583,11 @@ export async function updateBudgetItem(
       select: BUDGET_SELECT,
     })
   })
+
+  if (undoExecution) {
+    await recalculatePaidStatus(tenantId, item.budget.patientId)
+    logger.info({ budgetId, itemId, tenantId, removedLinkIds }, 'Budget item execution undone')
+  }
 
   logger.info({ budgetId, itemId, tenantId }, 'Budget item updated')
   return { success: true, data: result }

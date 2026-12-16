@@ -239,14 +239,8 @@ describe('budget-api', () => {
   })
 
   describe('getSettableItemStatuses (#677)', () => {
-    it('G6 - an EXECUTED item is offered all five statuses in lifecycle order', () => {
-      expect(getSettableItemStatuses({ status: 'EXECUTED' })).toEqual([
-        'PENDING',
-        'SCHEDULED',
-        'IN_PROGRESS',
-        'EXECUTED',
-        'CANCELLED',
-      ])
+    it('G6 (#688 part 3) - an EXECUTED item is offered only PENDING and EXECUTED: never CANCELLED, SCHEDULED or IN_PROGRESS', () => {
+      expect(getSettableItemStatuses({ status: 'EXECUTED' })).toEqual(['PENDING', 'EXECUTED'])
     })
 
     it.each(['PENDING', 'SCHEDULED', 'IN_PROGRESS', 'CANCELLED'] as const)(

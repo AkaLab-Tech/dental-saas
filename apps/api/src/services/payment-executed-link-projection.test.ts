@@ -7,7 +7,7 @@ import {
   listBillableItems,
   type PatientAccountStatement,
 } from './payment.service.js'
-import { createBudget, updateBudgetItem } from './budget.service.js'
+import { createBudget, recalculateBudgetAggregates } from './budget.service.js'
 import {
   deleteAppointment,
   getAppointmentById,
@@ -28,13 +28,15 @@ import { confirmExecutedBudgetItems, setAppointmentBudgetItems } from './budget-
  * status / link presence / appointment isActive / appointment cost /
  * appointment status), which half of the statement moves.
  *
- * Nothing here writes the defect state directly: the item reaches
- * "PENDING with a live EXECUTED link" through setAppointmentBudgetItems ->
- * confirmExecutedBudgetItems -> updateBudgetItem({ status: 'PENDING' }), the
- * three real services, because the premise of the issue is that the API can
- * produce that state. Direct prisma writes are used only for scaffolding
- * (tenant, patient, doctor, appointment) and for the appointment-level
- * perturbations, which never touch an item's status or its links.
+ * The item reaches "EXECUTED with a live EXECUTED link" through
+ * setAppointmentBudgetItems -> confirmExecutedBudgetItems, the real services.
+ * The last step, "PENDING while the EXECUTED link stands", is written directly
+ * with prisma: until #688 part 3 updateBudgetItem({ status: 'PENDING' })
+ * produced it, and now that call deletes the links, so the state is legacy-only
+ * (it is what production rows hold) and these guards still measure how it bills
+ * and projects. Other direct prisma writes are scaffolding (tenant, patient,
+ * doctor, appointment) and the appointment-level perturbations, which never
+ * touch an item's status or its links.
  *
  * Prices are DISTINCT per item inside a patient: coinciding amounts would hide
  * a swap, and each projection total below is read back as the exact sum of the
@@ -142,6 +144,18 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
   }
 
   /**
+   * The legacy "left EXECUTED but kept its link" state: the status moves to PENDING
+   * and the budget aggregates follow (as the old service did), the EXECUTED
+   * links stay.
+   */
+  async function legacyBackToPending(budgetId: string, itemId: string): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      await tx.budgetItem.update({ where: { id: itemId }, data: { status: 'PENDING' } })
+      await recalculateBudgetAggregates(tx, budgetId)
+    })
+  }
+
+  /**
    * Builds the state at the heart of #679 for ONE item: PENDING status, a live
    * `role: 'EXECUTED'` link, reached only through the real services. A second
    * item on the same budget is never associated to anything, so every
@@ -194,10 +208,12 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
     if (!confirmed.success) {
       throw new Error(`fixture: confirmExecutedBudgetItems failed: ${confirmed.code}`)
     }
-    // EXECUTED -> PENDING. ITEM_EXECUTED_REQUIRES_LINK refuses only the inbound
-    // transition, so this is accepted and the EXECUTED link survives it.
-    const reverted = await updateBudgetItem(tenantId, budgetId, linkedItemId, { status: 'PENDING' })
-    if (!reverted.success) throw new Error(`fixture: updateBudgetItem failed: ${reverted.code}`)
+    // EXECUTED -> PENDING with the EXECUTED link kept. Since #688 part 3 the
+    // service no longer produces this: sending an executed line back to Pendiente
+    // deletes its EXECUTED links. The state survives only as legacy rows, so it is
+    // written directly, which is what these guards measure (billing and projection
+    // of a line whose status is PENDING while its EXECUTED link stands).
+    await legacyBackToPending(budgetId, linkedItemId)
 
     // The fixture state, asserted per perturbation site before any guard reads
     // a figure off it.
@@ -740,10 +756,9 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
     if (!confirmed.success) {
       throw new Error(`fixture: confirmExecutedBudgetItems failed: ${confirmed.code}`)
     }
-    const reverted = await updateBudgetItem(tenantId, fixture.budgetId, fixture.linkedItemId, {
-      status: 'PENDING',
-    })
-    if (!reverted.success) throw new Error(`fixture: updateBudgetItem failed: ${reverted.code}`)
+    // Legacy state, written directly (#688 part 3: the service now deletes the
+    // EXECUTED links when a line goes back to Pendiente).
+    await legacyBackToPending(fixture.budgetId, fixture.linkedItemId)
 
     expect(await executedLinkCount(fixture.linkedItemId)).toBe(2)
     expect(secondStart.getTime()).toBeLessThan(firstStart.getTime())
