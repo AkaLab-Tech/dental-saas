@@ -390,16 +390,46 @@ describe('BudgetDetailPage — the item-edit card (#675)', () => {
     }
   )
 
-  it('#677 G4 - saving an EXECUTED item without touching the status keeps EXECUTED', async () => {
+  it('#677 G4 - saving an EXECUTED item without touching the status sends no status, so it stays EXECUTED', async () => {
     const updateItem = openExecutedItemEditor()
     fireEvent.change(screen.getByDisplayValue('Cleaning'), { target: { value: 'Cleaning x2' } })
     fireEvent.click(screen.getByText('common.save'))
 
     await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
-    expect(updateItem.mock.calls[0][2]).toMatchObject({
-      description: 'Cleaning x2',
-      status: 'EXECUTED',
+    expect(updateItem.mock.calls[0][2]).toMatchObject({ description: 'Cleaning x2' })
+    expect(updateItem.mock.calls[0][2]).not.toHaveProperty('status')
+  })
+
+  it('#688 part 3 - a description-only save of a legacy PENDING line sends no status', async () => {
+    const updateItem = vi.fn().mockResolvedValue(undefined)
+    mockStoreWith({
+      currentBudget: makeBudget({ items: [makeItem({ status: 'PENDING' })] }),
+      updateItem,
     })
+    renderPage()
+    openItemEditor()
+    fireEvent.change(screen.getByDisplayValue('Cleaning'), { target: { value: 'Cleaning x2' } })
+    fireEvent.click(screen.getByText('common.save'))
+
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+    expect(updateItem.mock.calls[0][2]).toMatchObject({ description: 'Cleaning x2' })
+    expect(updateItem.mock.calls[0][2]).not.toHaveProperty('status')
+    expect(screen.queryByText('budgets.items.undoExecutedConfirm')).not.toBeInTheDocument()
+  })
+
+  it('#688 part 3 - a real status change still sends the status', async () => {
+    const updateItem = vi.fn().mockResolvedValue(undefined)
+    mockStoreWith({
+      currentBudget: makeBudget({ items: [makeItem({ status: 'PENDING' })] }),
+      updateItem,
+    })
+    renderPage()
+    openItemEditor()
+    fireEvent.change(itemStatusSelect(), { target: { value: 'SCHEDULED' } })
+    fireEvent.click(screen.getByText('common.save'))
+
+    await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
+    expect(updateItem.mock.calls[0][2]).toMatchObject({ status: 'SCHEDULED' })
   })
 
   it('#677 G5 (#688 part 3) - an EXECUTED item can go to PENDING and back to EXECUTED within one session, with no dialog when it ends EXECUTED', async () => {
@@ -415,7 +445,7 @@ describe('BudgetDetailPage — the item-edit card (#675)', () => {
     fireEvent.click(screen.getByText('common.save'))
 
     await waitFor(() => expect(updateItem).toHaveBeenCalledTimes(1))
-    expect(updateItem.mock.calls[0][2]).toMatchObject({ status: 'EXECUTED' })
+    expect(updateItem.mock.calls[0][2]).not.toHaveProperty('status')
     expect(screen.queryByText('budgets.items.undoExecutedConfirm')).not.toBeInTheDocument()
   })
 

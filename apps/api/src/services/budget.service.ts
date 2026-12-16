@@ -523,11 +523,17 @@ export async function updateBudgetItem(
   // Executed work (status EXECUTED, or any EXECUTED link, live or on a deleted visit) cannot be
   // cancelled or sent back to an active state; the only way out is Pendiente, which undoes it.
   const isExecuted = item.status === 'EXECUTED' || item.appointments.length > 0
-  const undoExecution = isExecuted && input.status === 'PENDING'
-  if (isExecuted && input.status === 'CANCELLED') {
+  // A client that re-sends the status it already has is editing other fields, not changing it.
+  const statusChanges = input.status !== undefined && input.status !== item.status
+  const undoExecution = isExecuted && statusChanges && input.status === 'PENDING'
+  if (isExecuted && statusChanges && input.status === 'CANCELLED') {
     return { success: false, code: 'ITEM_EXECUTED_CANNOT_BE_CANCELLED' }
   }
-  if (isExecuted && (input.status === 'SCHEDULED' || input.status === 'IN_PROGRESS')) {
+  if (
+    isExecuted &&
+    statusChanges &&
+    (input.status === 'SCHEDULED' || input.status === 'IN_PROGRESS')
+  ) {
     return { success: false, code: 'ITEM_EXECUTED_ONLY_BACK_TO_PENDING' }
   }
 

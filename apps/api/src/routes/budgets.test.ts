@@ -1253,6 +1253,19 @@ describe('Budgets routes', () => {
         expect(await linkCount(itemA.id)).toBe(0)
       })
 
+      it('U-7 - a description edit of a legacy PENDING line holding an EXECUTED link that re-sends status PENDING is 200 and keeps the link', async () => {
+        const { budget, itemA } = await executedItem()
+        await prisma.budgetItem.update({ where: { id: itemA.id }, data: { status: 'PENDING' } })
+
+        const res = await patchItem(budget.id, itemA.id, {
+          description: 'A revisada',
+          status: 'PENDING',
+        })
+
+        expect(res.status).toBe(200)
+        expect(await linkCount(itemA.id)).toBe(1)
+      })
+
       it('U-6 - editing the description and price of an EXECUTED line is 200 and keeps its link', async () => {
         const { budget, itemA } = await executedItem()
 

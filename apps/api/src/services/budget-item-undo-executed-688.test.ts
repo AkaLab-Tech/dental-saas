@@ -158,7 +158,11 @@ describe('executed work: cancel refused, Pendiente undoes it (#688 part 3)', () 
     const liveVisit = await fx.appointment(legacy.patientId, 9, null)
     await fx.link(legacy.itemId, liveVisit, 'EXECUTED')
     expect((await balance(legacy.patientId)).totalDebt).toBe(1470)
+    // A legacy line is undone deliberately: the clinic sets it to EXECUTED, then to Pendiente.
+    expect((await updateBudgetItem(tenantId, legacy.budgetId, legacy.itemId, { status: 'EXECUTED' })).success).toBe(true)
+    expect((await balance(legacy.patientId)).totalDebt).toBe(1470)
     expect((await updateBudgetItem(tenantId, legacy.budgetId, legacy.itemId, { status: 'PENDING' })).success).toBe(true)
+    expect(await statusOf(legacy.itemId)).toBe('PENDING')
     expect(await links(legacy.itemId)).toEqual([])
     expect((await balance(legacy.patientId)).totalDebt).toBe(0)
   })
@@ -231,4 +235,42 @@ describe('executed work: cancel refused, Pendiente undoes it (#688 part 3)', () 
     expect(await statusOf(itemId)).toBe('EXECUTED')
     expect(await links(itemId)).toHaveLength(1)
   })
+
+  it('U-7: a description-only save of a legacy PENDING line holding an EXECUTED link that re-sends status PENDING keeps the link and the charge', async () => {
+    const { patientId, budgetId, itemId } = await setup(1800, 'PENDING')
+    const visit = await fx.appointment(patientId, 13, null)
+    await fx.link(itemId, visit, 'EXECUTED')
+    expect((await balance(patientId)).totalDebt).toBe(1800)
+
+    const res = await updateBudgetItem(tenantId, budgetId, itemId, {
+      description: 'Solo texto',
+      status: 'PENDING',
+    })
+
+    expect(res.success).toBe(true)
+    const stored = await prisma.budgetItem.findUniqueOrThrow({ where: { id: itemId } })
+    expect(stored.description).toBe('Solo texto')
+    expect(stored.status).toBe('PENDING')
+    expect((await links(itemId)).map((l) => l.role)).toEqual(['EXECUTED'])
+    expect((await balance(patientId)).totalDebt).toBe(1800)
+  })
+
+  it.each(['CANCELLED', 'SCHEDULED', 'IN_PROGRESS'] as const)(
+    'U-7: a legacy line whose stored status is %s and holds an EXECUTED link can be edited with that status re-sent, link and charge kept',
+    async (status) => {
+      const { patientId, budgetId, itemId } = await setup(1850, 'PENDING')
+      await prisma.budgetItem.update({ where: { id: itemId }, data: { status } })
+      const visit = await fx.appointment(patientId, 13, null)
+      await fx.link(itemId, visit, 'EXECUTED')
+
+      const res = await updateBudgetItem(tenantId, budgetId, itemId, {
+        description: 'Solo texto',
+        status,
+      })
+
+      expect(res.success).toBe(true)
+      expect(await statusOf(itemId)).toBe(status)
+      expect(await links(itemId)).toHaveLength(1)
+    }
+  )
 })

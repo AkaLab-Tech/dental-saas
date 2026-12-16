@@ -208,7 +208,7 @@ export default function BudgetDetailPage() {
         toothNumber: itemDraft.toothNumber?.trim() ? itemDraft.toothNumber.trim() : null,
         quantity: Number(itemDraft.quantity),
         unitPrice: price.value,
-        status: itemDraft.status,
+        ...(itemDraft.status !== original?.status ? { status: itemDraft.status } : {}),
       })
       cancelEditItem()
     } catch (e) {
