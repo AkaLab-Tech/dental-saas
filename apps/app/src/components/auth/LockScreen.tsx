@@ -23,6 +23,13 @@ const ROLE_LABELS: Record<string, string> = {
   STAFF: 'Staff',
 }
 
+// After the interceptor's refresh-and-retry, a 401 other than a bad PIN means
+// the session itself is gone.
+function isSessionFailure(e: unknown): boolean {
+  const err = e as { response?: { status?: number; data?: { error?: { code?: string } } } }
+  return err.response?.status === 401 && err.response?.data?.error?.code !== 'INVALID_CREDENTIALS'
+}
+
 export function LockScreen() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -91,8 +98,8 @@ export function LockScreen() {
     setLoading(true)
     try {
       await pinLogin(selectedProfile.id, fullPin)
-    } catch {
-      setError(t('lock.wrongPin'))
+    } catch (e: unknown) {
+      setError(isSessionFailure(e) ? t('lock.sessionExpired') : t('lock.wrongPin'))
       setShake(true)
       setTimeout(() => setShake(false), 500)
       resetPinInput()
@@ -140,7 +147,7 @@ export function LockScreen() {
         fetchProfiles()
         setSelectedProfile({ ...profile, hasPinSet: true })
       } else {
-        setError(t('lock.openProfileError'))
+        setError(isSessionFailure(e) ? t('lock.sessionExpired') : t('lock.openProfileError'))
       }
     } finally {
       setLoading(false)

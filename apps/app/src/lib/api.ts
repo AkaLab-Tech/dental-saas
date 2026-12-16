@@ -63,6 +63,15 @@ const processQueue = (error: Error | null, token: string | null = null) => {
   failedQueue = []
 }
 
+const CREDENTIAL_ENDPOINTS = new Set([
+  '/auth/login',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+])
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError<{ error?: { code?: string } }>) => {
@@ -76,9 +85,11 @@ apiClient.interceptors.response.use(
       _retry?: boolean
     }
 
-    // Skip token refresh logic for auth endpoints — their 401s are
-    // credential errors (wrong password, etc.), not expired sessions.
-    const isAuthRequest = originalRequest.url?.startsWith('/auth/')
+    // Credential endpoints never refresh: their 401s are bad credentials (or
+    // an inactive clinic), not an expired session. Session-bound /auth/* routes
+    // (me, profiles, pin-login, open-profile) refresh like any other request
+    // (#798). A new credential endpoint must be added to this set.
+    const isAuthRequest = CREDENTIAL_ENDPOINTS.has(originalRequest.url?.split('?')[0] ?? '')
 
     // A wrong current password/PIN on /me/* is a credential error too: the
     // session is fine, so refreshing and resending would only burn a rotation

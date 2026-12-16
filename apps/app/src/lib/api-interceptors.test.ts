@@ -96,12 +96,92 @@ describe('apiClient response interceptor: genuine expiry', () => {
     expect(sent).toHaveLength(2)
     expect(refreshCalls()).toBe(1)
   })
+})
 
-  it('never refreshes for /auth/ URLs', async () => {
-    replies = [{ status: 401, code: 'INVALID_TOKEN' }]
+describe('apiClient response interceptor: session-bound /auth/* routes (#798)', () => {
+  it.each([
+    ['post', '/auth/open-profile', { userId: 'u-1' }],
+    ['post', '/auth/pin-login', { userId: 'u-1', pin: '1234' }],
+    ['get', '/auth/profiles', undefined],
+    ['get', '/auth/profiles?x=1', undefined],
+  ] as const)('refreshes once and resends %s %s with the new token', async (method, url, body) => {
+    replies = [{ status: 401, code: 'INVALID_TOKEN' }, 'ok']
+    const res = method === 'post' ? await apiClient.post(url, body) : await apiClient.get(url)
+    expect(res.status).toBe(200)
+    expect(sent).toHaveLength(2)
+    expect(refreshCalls()).toBe(1)
+    expect(sent[0].url).toBe(url)
+    expect(sent[1].url).toBe(url)
+    expect(sent[1].auth).toBe('Bearer access-2')
+    if (body) expect(sent[1].data).toEqual(body)
+  })
+
+  it('does not replay a second time when the retried pin-login also returns INVALID_TOKEN', async () => {
+    replies = [{ status: 401, code: 'INVALID_TOKEN' }, { status: 401, code: 'INVALID_TOKEN' }]
+    await expect(apiClient.post('/auth/pin-login', { userId: 'u-1', pin: '1234' })).rejects.toMatchObject({
+      response: { status: 401 },
+    })
+    expect(sent).toHaveLength(2)
+    expect(refreshCalls()).toBe(1)
+  })
+
+  it('does not refresh a wrong PIN (INVALID_CREDENTIALS) on /auth/pin-login', async () => {
+    replies = [{ status: 401, code: 'INVALID_CREDENTIALS' }]
+    await expect(apiClient.post('/auth/pin-login', { userId: 'u-1', pin: '0000' })).rejects.toMatchObject({
+      response: { status: 401, data: { error: { code: 'INVALID_CREDENTIALS' } } },
+    })
+    expect(sent).toHaveLength(1)
+    expect(refreshCalls()).toBe(0)
+    expect(useAuthStore.getState().accessToken).toBe('access-1')
+    expect(useAuthStore.getState().refreshToken).toBe('refresh-1')
+  })
+
+  describe('when the refresh itself fails', () => {
+    const originalLocation = window.location
+    beforeEach(() => {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { href: 'http://localhost/lock' },
+      })
+    })
+    afterEach(() => {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    })
+
+    it('logs out and redirects to /login?session=expired after exactly one refresh attempt', async () => {
+      refreshPost.mockRejectedValue(new Error('refresh rejected'))
+      replies = [{ status: 401, code: 'INVALID_TOKEN' }]
+      await expect(apiClient.post('/auth/open-profile', { userId: 'u-1' })).rejects.toThrow('refresh rejected')
+      expect(refreshCalls()).toBe(1)
+      expect(sent).toHaveLength(1)
+      expect(useAuthStore.getState().accessToken).toBeNull()
+      expect(useAuthStore.getState().refreshToken).toBeNull()
+      expect(window.location.href).toBe('/login?session=expired')
+    })
+  })
+})
+
+describe('apiClient response interceptor: credential endpoints never refresh', () => {
+  it.each(['CLINIC_NOT_ACTIVE', 'INVALID_TOKEN'])('sends /auth/login once on 401 %s', async (code) => {
+    replies = [{ status: 401, code }]
     await expect(apiClient.post('/auth/login', { email: 'a' })).rejects.toMatchObject({
       response: { status: 401 },
     })
+    expect(sent).toHaveLength(1)
+    expect(refreshCalls()).toBe(0)
+    expect(useAuthStore.getState().accessToken).toBe('access-1')
+    expect(useAuthStore.getState().refreshToken).toBe('refresh-1')
+  })
+
+  it.each([
+    '/auth/register',
+    '/auth/forgot-password',
+    '/auth/reset-password',
+    '/auth/logout',
+    '/auth/refresh',
+  ])('sends %s once on 401 INVALID_TOKEN and does not refresh', async (url) => {
+    replies = [{ status: 401, code: 'INVALID_TOKEN' }]
+    await expect(apiClient.post(url, {})).rejects.toMatchObject({ response: { status: 401 } })
     expect(sent).toHaveLength(1)
     expect(refreshCalls()).toBe(0)
   })
