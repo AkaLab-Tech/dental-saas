@@ -1282,6 +1282,7 @@
     "pinNotConfigured": "PIN no configurado. Contacta a un administrador.",
     "noPinShort": "Sin PIN",
     "openProfileError": "No se pudo abrir el perfil. Intenta de nuevo.",
+    "sessionExpired": "La sesión expiró. Vuelve a iniciar sesión.",
     "fullLogout": "Cerrar sesión completa",
     "profilesError": "No se pudieron actualizar los perfiles. La lista que ves puede estar desactualizada y no se puede seleccionar. Reintenta para continuar.",
     "retry": "Reintentar"

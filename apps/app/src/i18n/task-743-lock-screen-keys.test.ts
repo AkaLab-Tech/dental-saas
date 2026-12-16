@@ -39,3 +39,13 @@ describe('task #743 i18n keys', () => {
     }
   })
 })
+
+describe('task #798 i18n keys', () => {
+  it.each([
+    ['es', 'La sesión expiró. Vuelve a iniciar sesión.'],
+    ['en', 'Your session expired. Please sign in again.'],
+    ['ar', 'انتهت الجلسة. سجّل الدخول مرة أخرى.'],
+  ] as const)('defines lock.sessionExpired in %s', (code, copy) => {
+    expect(getByPath(locales[code], 'lock.sessionExpired')).toBe(copy)
+  })
+})
