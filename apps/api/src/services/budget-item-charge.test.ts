@@ -304,17 +304,17 @@ describe('executed budget item creates a charge (#544)', () => {
   // --------------------------------------------------------------------
   // BUDGET_ITEM_DATELESS
   // --------------------------------------------------------------------
-  describe('BUDGET_ITEM_DATELESS: an executed item with no link to an active appointment is not billed', () => {
-    it('is not billed with no link at all, with an inactive appointment, or in an inactive budget', async () => {
+  describe('BUDGET_ITEM_DATELESS: an executed item with no EXECUTED link at all is not billed', () => {
+    it('is not billed with no link at all, with a link on an active appointment in an inactive budget, or with only a SCHEDULED link on an inactive appointment', async () => {
       const patientId = await newPatient('Dateless')
       await seedAdvance(patientId, 9000)
 
       // status EXECUTED, no link at all
       await seedBudgetItem(patientId, 1300, 'EXECUTED')
-      // EXECUTED link, but the appointment was cancelled (inactive)
-      const cancelled = await seedAppointment(patientId, at(0), null, { isActive: false })
-      const onCancelled = await seedBudgetItem(patientId, 2700, 'EXECUTED')
-      await link(onCancelled.id, cancelled.id, 'EXECUTED')
+      // SCHEDULED (not EXECUTED) link on a soft-deleted appointment: nothing confirmed the work
+      const deleted = await seedAppointment(patientId, at(0), null, { isActive: false })
+      const scheduledOnDeleted = await seedBudgetItem(patientId, 2700, 'EXECUTED')
+      await link(scheduledOnDeleted.id, deleted.id, 'SCHEDULED')
       // EXECUTED link on an active appointment, but the budget is inactive
       const active = await seedAppointment(patientId, at(1), null)
       const inDeadBudget = await seedBudgetItem(patientId, 4900, 'EXECUTED', { budgetIsActive: false })
@@ -330,6 +330,42 @@ describe('executed budget item creates a charge (#544)', () => {
       expect(shown).not.toHaveProperty('budgetItems')
       // No charge -> the patient has no debt entry at all in the tenant-wide map.
       expect((await computeOutstandingByPatient(tenantId)).get(patientId)).toBeUndefined()
+    })
+  })
+
+  // --------------------------------------------------------------------
+  // BUDGET_ITEM_DATED_BY_DEAD_VISIT (#688 Rule A, product-lead decision Q1 of
+  // 2026-12-15). This replaces the old "an EXECUTED link on an inactive
+  // appointment does not bill" expectation: work confirmed EXECUTED at a visit
+  // bills whatever later happens to that visit, dated at that visit.
+  // --------------------------------------------------------------------
+  describe('BUDGET_ITEM_DATED_BY_DEAD_VISIT: an EXECUTED link on a soft-deleted appointment still bills, dated at that visit', () => {
+    it('bills 2700 in all readers, dated at the deleted visit, and FIFO allocates it', async () => {
+      const patientId = await newPatient('DatedByDeadVisit')
+      await seedAdvance(patientId, 9000)
+      const deleted = await seedAppointment(patientId, at(0), null, { isActive: false })
+      const item = await seedBudgetItem(patientId, 2700, 'EXECUTED')
+      await link(item.id, deleted.id, 'EXECUTED')
+
+      const billable = await listBillableItems(tenantId, patientId)
+      expect(billable).toHaveLength(1)
+      expect(billable[0]).toMatchObject({
+        id: item.id,
+        type: 'budgetItem',
+        cost: 2700,
+        appointmentId: deleted.id,
+      })
+      expect(billable[0].date.getTime()).toBe(at(0).getTime())
+      expect(await getPatientBalance(tenantId, patientId)).toEqual({
+        success: true,
+        data: { totalDebt: 2700, totalPaid: 9000, outstanding: 0, credit: 6300 },
+      })
+      expect(computeFifoAllocation(billable, 9000)).toHaveLength(1)
+      expect((await computeOutstandingByPatient(tenantId)).get(patientId)).toMatchObject({
+        totalDebt: 2700,
+        totalPaid: 9000,
+        outstanding: 0,
+      })
     })
   })
 

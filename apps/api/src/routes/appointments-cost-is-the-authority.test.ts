@@ -372,14 +372,19 @@ describe('Task #590: the appointment cost is the single authority for its visit'
       expect(billable.map((b) => [b.type, b.cost])).toEqual([['budgetItem', 2500]])
     })
 
-    it('appointmentCostSupersedesItems: the predicate itself, over every axis', () => {
-      // status x cost, so no single axis can carry the whole result by luck.
-      expect(appointmentCostSupersedesItems({ status: 'COMPLETED', cost: 2500 })).toBe(true)
-      expect(appointmentCostSupersedesItems({ status: 'SCHEDULED', cost: 2500 })).toBe(true)
-      expect(appointmentCostSupersedesItems({ status: 'COMPLETED', cost: 0 })).toBe(false)
-      expect(appointmentCostSupersedesItems({ status: 'COMPLETED', cost: null })).toBe(false)
-      expect(appointmentCostSupersedesItems({ status: 'CANCELLED', cost: 2500 })).toBe(false)
-      expect(appointmentCostSupersedesItems({ status: 'CANCELLED', cost: null })).toBe(false)
+    it('appointmentCostSupersedesItems: the predicate itself, over every axis (#688 Rule A adds isActive)', () => {
+      // status x cost x isActive, so no single axis can carry the whole result by luck.
+      expect(appointmentCostSupersedesItems({ isActive: true, status: 'COMPLETED', cost: 2500 })).toBe(true)
+      expect(appointmentCostSupersedesItems({ isActive: true, status: 'SCHEDULED', cost: 2500 })).toBe(true)
+      expect(appointmentCostSupersedesItems({ isActive: true, status: 'COMPLETED', cost: 0 })).toBe(false)
+      expect(appointmentCostSupersedesItems({ isActive: true, status: 'COMPLETED', cost: null })).toBe(false)
+      expect(appointmentCostSupersedesItems({ isActive: true, status: 'CANCELLED', cost: 2500 })).toBe(false)
+      expect(appointmentCostSupersedesItems({ isActive: true, status: 'CANCELLED', cost: null })).toBe(false)
+      // The isActive axis, varied alone: a soft-deleted visit's cost supersedes nothing.
+      expect(appointmentCostSupersedesItems({ isActive: false, status: 'COMPLETED', cost: 2500 })).toBe(false)
+      expect(appointmentCostSupersedesItems({ isActive: false, status: 'SCHEDULED', cost: 2500 })).toBe(false)
+      expect(appointmentCostSupersedesItems({ isActive: false, status: 'CANCELLED', cost: 2500 })).toBe(false)
+      expect(appointmentCostSupersedesItems({ isActive: false, status: 'COMPLETED', cost: null })).toBe(false)
     })
   })
 

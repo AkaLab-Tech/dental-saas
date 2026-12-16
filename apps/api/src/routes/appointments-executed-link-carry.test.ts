@@ -308,8 +308,11 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
   // ==========================================================================
   // G14 - what the delete actually leaves behind
   // ==========================================================================
+  // #688 Rule A (product-lead decision Q1 of 2026-12-15): work executed at a
+  // visit bills whatever later happens to that visit, so the stranded item keeps
+  // billing, dated at the deleted visit. Money no longer moves on the delete.
   describe('G14: the real DELETE strands the EXECUTED link and releases the SCHEDULED one', () => {
-    it('EXECUTED row stays on the inactive visit, SCHEDULED row is gone, item still EXECUTED, outstanding drops by exactly 5300', async () => {
+    it('EXECUTED row stays on the inactive visit, SCHEDULED row is gone, item still EXECUTED, outstanding does not move (A keeps billing 5300)', async () => {
       const patientId = await newPatient()
       const { itemIds } = await seedBudget(patientId, [5300, 2100])
       const [itemA, itemU] = itemIds
@@ -355,12 +358,16 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
       expect(await linksOf(appointmentId)).toEqual([{ budgetItemId: itemA, role: 'EXECUTED' }])
       expect(await itemStatus(itemA)).toBe('EXECUTED')
       expect(await itemStatus(itemU)).toBe('PENDING')
-      // A stopped billing: 7000 - 5300 = 1700.
+      // A keeps billing through its dead link (#688 Rule A): 1700 + 5300 = 7000,
+      // the same figure as before the delete.
       await expectMoney(patientId, {
-        lines: [{ type: 'appointment', cost: 1700 }],
-        totalDebt: 1700,
+        lines: [
+          { type: 'appointment', cost: 1700 },
+          { type: 'budgetItem', cost: 5300 },
+        ],
+        totalDebt: 7000,
         totalPaid: 0,
-        outstanding: 1700,
+        outstanding: 7000,
         credit: 0,
       })
     })
@@ -370,13 +377,18 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
   // G15 - the carry
   // ==========================================================================
   describe('G15-A: re-creating the visit with cost null carries the EXECUTED link (the 4-pair population)', () => {
-    it('the row moves to the new active visit, the item bills 5400 again and outstanding returns to the pre-delete 7100', async () => {
+    it('the row moves to the new active visit, the item bills 5400 through the live link and outstanding stays at the pre-delete 7100 (#688 Rule A)', async () => {
       const s = await strand({ aPrice: 5400, uPrice: 2200, bystander: 1700 })
-      const before = {
-        lines: [{ type: 'appointment', cost: 1700 }],
-        totalDebt: 1700,
+      // #688 Rule A (decision Q1 of 2026-12-15): the stranded item already bills
+      // through its dead link, so the pre-state includes its 5400.
+      const before: Money = {
+        lines: [
+          { type: 'appointment', cost: 1700 },
+          { type: 'budgetItem', cost: 5400 },
+        ],
+        totalDebt: 7100,
         totalPaid: 0,
-        outstanding: 1700,
+        outstanding: 7100,
         credit: 0,
       }
       await expectMoney(s.patientId, before)
@@ -404,8 +416,10 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
         credit: 0,
       }
       await expectMoney(s.patientId, after)
-      // Strictly higher than the pre-create figure: the guard cannot pass on a figure that never moved.
-      expect(after.outstanding).toBeGreaterThan(before.outstanding)
+      // #688 Rule A: the carry moves the link from a dead visit to a live one
+      // and the money stays put. The discriminator is the link (asserted above),
+      // not the figure.
+      expect(after.outstanding).toBe(before.outstanding)
       expect((await statement(s.patientId)).totalBilled).toBe(7100)
       expect((await statement(s.patientId)).remainingBudgetProjection).toBe(2200)
     })
@@ -414,11 +428,16 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
   describe('G15-B: re-creating the visit with a typed cost (#590) carries the link but bills ONCE, by the visit', () => {
     it('the row moves, the visit 900 bills, the item does not: debt 1700 + 900 = 2600, never plus 5500', async () => {
       const s = await strand({ aPrice: 5500, uPrice: 2300, bystander: 1700 })
+      // Pre-state (#688 Rule A, decision Q1 of 2026-12-15): the stranded item
+      // 5500 bills through its dead link beside the 1700 visit.
       await expectMoney(s.patientId, {
-        lines: [{ type: 'appointment', cost: 1700 }],
-        totalDebt: 1700,
+        lines: [
+          { type: 'appointment', cost: 1700 },
+          { type: 'budgetItem', cost: 5500 },
+        ],
+        totalDebt: 7200,
         totalPaid: 0,
-        outstanding: 1700,
+        outstanding: 7200,
         credit: 0,
       })
 
@@ -456,7 +475,7 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
   // G16 - discrimination: the 2-pair population
   // ==========================================================================
   describe('G16: a replacement that holds a link of its own does NOT carry', () => {
-    it('A stays on the predecessor and does not bill; B (4100, SCHEDULED) does not bill either; figures are the post-delete ones', async () => {
+    it('A stays on the predecessor and keeps billing 5600 through its dead link (#688 Rule A); B (4100, SCHEDULED) does not bill; figures are the post-delete ones', async () => {
       const s = await strand({ aPrice: 5600, uPrice: 2400, bystander: 1700 })
       const b = await seedBudget(s.patientId, [4100])
       const itemB = b.itemIds[0]
@@ -475,10 +494,13 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
       expect(await itemStatus(itemB)).toBe('SCHEDULED')
       expect(await itemStatus(s.itemA)).toBe('EXECUTED')
       await expectMoney(s.patientId, {
-        lines: [{ type: 'appointment', cost: 1700 }],
-        totalDebt: 1700,
+        lines: [
+          { type: 'appointment', cost: 1700 },
+          { type: 'budgetItem', cost: 5600 },
+        ],
+        totalDebt: 7300,
         totalPaid: 0,
-        outstanding: 1700,
+        outstanding: 7300,
         credit: 0,
       })
     })
@@ -531,11 +553,16 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
       await expectMoney(s.patientId, money)
     }
 
-    const postDelete = (bystander: number): Money => ({
-      lines: [{ type: 'appointment', cost: bystander }],
-      totalDebt: bystander,
+    // #688 Rule A: the item that was not carried still bills through its dead
+    // link, so the post-delete figure is the bystander visit plus that item.
+    const postDelete = (bystander: number, strandedItem: number): Money => ({
+      lines: [
+        { type: 'appointment', cost: bystander },
+        { type: 'budgetItem', cost: strandedItem },
+      ],
+      totalDebt: bystander + strandedItem,
       totalPaid: 0,
-      outstanding: bystander,
+      outstanding: bystander + strandedItem,
       credit: 0,
     })
 
@@ -544,7 +571,7 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
       const start = new Date(s.start.getTime() + 60 * 60 * 1000)
       const end = new Date(s.end.getTime() + 60 * 60 * 1000)
       const newId = await createVisitOk({ patientId: s.patientId, start, end })
-      await expectNoCarry(s, newId, postDelete(1700))
+      await expectNoCarry(s, newId, postDelete(1700, 5800))
     })
 
     it('G18b: a different doctor does not carry', async () => {
@@ -555,14 +582,14 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
         end: s.end,
         doctor: otherDoctorId,
       })
-      await expectNoCarry(s, newId, postDelete(1700))
+      await expectNoCarry(s, newId, postDelete(1700, 5900))
     })
 
     it('G18c: a different patient does not carry; the stranded patient is untouched', async () => {
       const s = await strand({ aPrice: 6000, uPrice: 2800, bystander: 1700 })
       const otherPatient = await newPatient()
       const newId = await createVisitOk({ patientId: otherPatient, start: s.start, end: s.end })
-      await expectNoCarry(s, newId, postDelete(1700))
+      await expectNoCarry(s, newId, postDelete(1700, 6000))
       await expectMoney(otherPatient, {
         lines: [],
         totalDebt: 0,
@@ -742,7 +769,7 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
   // G21 - ambiguity
   // ==========================================================================
   describe('G21: two predecessors on the same slot, only the most recently created one is carried', () => {
-    it('the newer predecessor link (2900) moves, the older (4100) stays; the figure moves by exactly 2900', async () => {
+    it('the newer predecessor link (2900) moves, the older (4100) stays; both keep billing, so the figure does not move (#688 Rule A)', async () => {
       const patientId = await newPatient()
       const { itemIds } = await seedBudget(patientId, [4100, 2900])
       const [olderItem, newerItem] = itemIds
@@ -766,28 +793,27 @@ describe('Task #691: EXECUTED links are carried across a delete-then-re-create',
       const t = (id: string) => createdAts.find((a) => a.id === id)!.createdAt.getTime()
       expect(t(newer)).toBeGreaterThan(t(older))
 
-      await expectMoney(patientId, {
-        lines: [{ type: 'appointment', cost: 1700 }],
-        totalDebt: 1700,
+      // Pre-state (#688 Rule A): both stranded items bill through their dead links.
+      const settled: Money = {
+        lines: [
+          { type: 'appointment', cost: 1700 },
+          { type: 'budgetItem', cost: 2900 },
+          { type: 'budgetItem', cost: 4100 },
+        ],
+        totalDebt: 8700,
         totalPaid: 0,
-        outstanding: 1700,
+        outstanding: 8700,
         credit: 0,
-      })
+      }
+      await expectMoney(patientId, settled)
 
       const created = await createVisitOk({ patientId, start, end })
 
       expect(await executedLinkOf(newerItem)).toEqual([{ appointmentId: created }])
       expect(await executedLinkOf(olderItem)).toEqual([{ appointmentId: older }])
-      await expectMoney(patientId, {
-        lines: [
-          { type: 'appointment', cost: 1700 },
-          { type: 'budgetItem', cost: 2900 },
-        ],
-        totalDebt: 4600,
-        totalPaid: 0,
-        outstanding: 4600,
-        credit: 0,
-      })
+      // Which link moved is pinned by the two executedLinkOf assertions above:
+      // both items bill, so the figure is the same either way.
+      await expectMoney(patientId, settled)
     })
   })
 })
