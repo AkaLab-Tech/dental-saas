@@ -39,7 +39,7 @@ const pinProfile: ProfileUser = {
   hasPinSet: true,
 }
 
-type Reply = { status: number; code?: string } | { ok: unknown }
+type Reply = { status: number; code?: string; retryAfter?: number } | { networkError: true } | { ok: unknown }
 
 let sent: { url?: string; auth?: unknown }[]
 let routes: Record<string, Reply[]>
@@ -53,8 +53,12 @@ function installAdapter() {
     if ('ok' in reply) {
       return { data: reply.ok, status: 200, statusText: '', headers: {}, config }
     }
+    if ('networkError' in reply) {
+      // No response at all: what axios raises for a dropped connection or a timeout (#799).
+      throw new AxiosError('Network Error', 'ERR_NETWORK', config, null, undefined)
+    }
     const response = {
-      data: { error: { code: reply.code, message: 'x' } },
+      data: { error: { code: reply.code, message: 'x', retryAfter: reply.retryAfter } },
       status: reply.status,
       statusText: '',
       headers: {},
@@ -183,5 +187,58 @@ describe('LockScreen with an expired access token (#798)', () => {
     expect(useLockStore.getState().activeUser).toEqual(pinProfile)
     expect(refreshCalls()).toBe(1)
     expect(screen.queryByText('lock.wrongPin')).not.toBeInTheDocument()
+  })
+})
+
+describe('LockScreen pin-login failures other than a wrong PIN (#799)', () => {
+  async function failPinLogin(reply: Reply) {
+    routes['/auth/pin-login'] = [reply]
+    renderLock([pinProfile])
+    await screen.findByText('Pinned Person')
+    useLockStore.setState({ isLocked: true })
+    select(pinProfile)
+    typePin('1234')
+  }
+
+  function expectStillLockedAndCleared() {
+    expect(useLockStore.getState().isLocked).toBe(true)
+    expect(useLockStore.getState().profileToken).toBeNull()
+    expect(refreshCalls()).toBe(0)
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="password"]'))
+    expect(inputs.map((i) => i.value)).toEqual(['', '', '', ''])
+  }
+
+  it('shows lock.tooManyAttempts, not lock.wrongPin, on a 429 RATE_LIMITED', async () => {
+    await failPinLogin({ status: 429, code: 'RATE_LIMITED', retryAfter: 60 })
+
+    await screen.findByText('lock.tooManyAttempts')
+    expect(screen.queryByText('lock.wrongPin')).not.toBeInTheDocument()
+    expect(sentTo('/auth/pin-login')).toBe(1)
+    expectStillLockedAndCleared()
+  })
+
+  it('shows lock.pinNotConfigured, not lock.wrongPin, on a 400 PIN_NOT_SET', async () => {
+    await failPinLogin({ status: 400, code: 'PIN_NOT_SET' })
+
+    await screen.findByText('lock.pinNotConfigured')
+    expect(screen.queryByText('lock.wrongPin')).not.toBeInTheDocument()
+    expectStillLockedAndCleared()
+  })
+
+  it('shows lock.unlockError, not lock.wrongPin, when the request gets no response', async () => {
+    await failPinLogin({ networkError: true })
+
+    await screen.findByText('lock.unlockError')
+    expect(screen.queryByText('lock.wrongPin')).not.toBeInTheDocument()
+    expect(sentTo('/auth/pin-login')).toBe(1)
+    expectStillLockedAndCleared()
+  })
+
+  it('shows lock.unlockError, not lock.wrongPin, on a 500', async () => {
+    await failPinLogin({ status: 500, code: 'INTERNAL_ERROR' })
+
+    await screen.findByText('lock.unlockError')
+    expect(screen.queryByText('lock.wrongPin')).not.toBeInTheDocument()
+    expectStillLockedAndCleared()
   })
 })
