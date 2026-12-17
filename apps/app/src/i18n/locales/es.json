@@ -1292,6 +1292,8 @@
     "enterPin": "Ingresa tu PIN de 4 dígitos",
     "wrongPin": "PIN incorrecto. Intenta de nuevo.",
     "pinNotConfigured": "PIN no configurado. Contacta a un administrador.",
+    "tooManyAttempts": "Demasiados intentos. Espera unos minutos y vuelve a intentar.",
+    "unlockError": "No se pudo desbloquear. Intenta de nuevo.",
     "noPinShort": "Sin PIN",
     "openProfileError": "No se pudo abrir el perfil. Intenta de nuevo.",
     "sessionExpired": "La sesión expiró. Vuelve a iniciar sesión.",
