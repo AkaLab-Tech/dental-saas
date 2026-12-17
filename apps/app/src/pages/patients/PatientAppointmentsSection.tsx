@@ -30,6 +30,7 @@ import {
   getStatusI18nKey,
 } from '@/lib/appointment-api'
 import { AppointmentCompleteModal } from '@/components/appointments/AppointmentCompleteModal'
+import { DeleteAppointmentConfirm } from '@/components/appointments/DeleteAppointmentConfirm'
 import { downloadAppointmentPdf } from '@/lib/pdf-api'
 import { deletePayment } from '@/lib/payment-api'
 import { PaidStatusBadge } from '@/components/payments/PaidStatusBadge'
@@ -343,7 +344,6 @@ export function PatientAppointmentsSection({
 }: PatientAppointmentsSectionProps) {
   const { t } = useTranslation()
   const { can } = usePermissions()
-  const currency = useAuthStore((s) => s.user?.tenant?.currency) || 'USD'
 
   // Collapse state with localStorage persistence
   const [isCollapsed, setIsCollapsed] = useState(() => {
@@ -672,43 +672,13 @@ export function PatientAppointmentsSection({
         </div>
       )}
 
-      {/* Confirmation dialog (cancel only — complete uses AppointmentCompleteModal) */}
-      {confirmAction && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setConfirmAction(null)}>
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-sm mx-4 p-6" onClick={e => e.stopPropagation()}>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
-              {t('appointments.cancelAppointment')}
-            </h3>
-            <p className="text-sm text-gray-600 mb-4">
-              {t('appointments.confirmCancel')}
-            </p>
-            {confirmAction.appointment.hasRecordedPayment && (
-              <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
-                {t('payments.cancelWithRecordedPayment', {
-                  amount: formatCurrency(confirmAction.appointment.recordedPaidAmount ?? 0, currency),
-                })}
-              </p>
-            )}
-            <div className="flex justify-end gap-3">
-              <button
-                onClick={() => setConfirmAction(null)}
-                disabled={isActioning}
-                className="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                {t('appointments.keep')}
-              </button>
-              <button
-                onClick={executeAction}
-                disabled={isActioning}
-                className="px-4 py-2 text-sm text-white rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2 bg-red-600 hover:bg-red-700"
-              >
-                {isActioning && <Loader2 className="h-4 w-4 animate-spin" />}
-                {t('appointments.cancelAppointment')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Delete confirmation (complete uses AppointmentCompleteModal) */}
+      <DeleteAppointmentConfirm
+        appointment={confirmAction?.appointment ?? null}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={executeAction}
+        isDeleting={isActioning}
+      />
 
       {/* Complete confirmation */}
       <AppointmentCompleteModal

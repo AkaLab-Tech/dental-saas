@@ -34,7 +34,13 @@ vi.mock('react-i18next', () => ({
         'appointments.appointmentRestored': 'Cita restaurada',
         'appointments.appointmentCompleted': 'Cita completada',
         'appointments.cancelAppointment': 'Cancelar Cita',
-        'appointments.confirmCancel': '¿Estás seguro de que deseas cancelar esta cita?',
+        'appointments.deleteConfirm.message': 'La cita se quita de la agenda. Podés restaurarla desde Citas, con «Mostrar canceladas» tildado.',
+        'appointments.deleteConfirm.checking': 'Revisando si en esta cita hay trabajos realizados…',
+        'appointments.deleteConfirm.executedTitle': 'En esta cita se realizaron estos trabajos:',
+        'appointments.deleteConfirm.keepsBilling': 'Siguen cobrándose en la cuenta del paciente aunque borres la cita.',
+        'appointments.deleteConfirm.costStopsBilling': 'El costo escrito en la cita deja de cobrarse; esos trabajos se cobran por su precio del presupuesto.',
+        'appointments.deleteConfirm.doNotRecreate': 'No la borres para volver a cargarla: el trabajo se cobraría dos veces. Si hay que cambiar el día, la hora o el costo, usá Editar.',
+        'appointments.deleteConfirm.checkFailed': 'No se pudo comprobar si esta cita tiene trabajos realizados.',
         'appointments.keep': 'Mantener',
         'common.today': 'Hoy',
         'common.close': 'Cerrar',
@@ -62,6 +68,13 @@ const mockSetSelectedStatus = vi.fn()
 const mockSetShowInactive = vi.fn()
 const mockSetCurrentDate = vi.fn()
 const mockClearError = vi.fn()
+const mockGetAppointmentBudgetItems = vi.fn()
+
+// DeleteAppointmentConfirm asks the API which budget items the appointment executed.
+vi.mock('@/lib/appointment-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/appointment-api')>()),
+  getAppointmentBudgetItems: (...args: unknown[]) => mockGetAppointmentBudgetItems(...args),
+}))
 
 // Mutable state for mocks
 const mockAppointmentsState = {
@@ -147,13 +160,15 @@ vi.mock('@/components/appointments/AppointmentFormModal', () => ({
 
 // Mock ConfirmDialog component
 vi.mock('@/components/ui/ConfirmDialog', () => ({
-  ConfirmDialog: ({ isOpen, onClose, onConfirm, title }: any) => {
+  ConfirmDialog: ({ isOpen, onClose, onConfirm, title, message, children, confirmDisabled, isLoading }: any) => {
     if (!isOpen) return null
     return (
       <div data-testid="confirm-dialog" role="dialog">
         <h2>{title}</h2>
+        <p>{message}</p>
+        {children}
         <button onClick={onClose}>Mantener</button>
-        <button onClick={onConfirm}>Confirmar</button>
+        <button onClick={onConfirm} disabled={isLoading || confirmDisabled}>Confirmar</button>
       </div>
     )
   },
@@ -354,6 +369,7 @@ const mockStats: AppointmentStats = {
 describe('AppointmentsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockGetAppointmentBudgetItems.mockResolvedValue([])
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2024-01-15'))
     mockI18nState.language = 'es'
@@ -785,8 +801,13 @@ describe('AppointmentsPage', () => {
       const deleteButton = screen.getAllByRole('button', { name: /eliminar/i })[0]
       fireEvent.click(deleteButton)
 
-      // Confirm deletion
+      // Confirm stays disabled until the executed-work check answers.
       const confirmButton = screen.getByRole('button', { name: /confirmar/i })
+      expect(confirmButton).toBeDisabled()
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+      expect(confirmButton).not.toBeDisabled()
       await act(async () => {
         fireEvent.click(confirmButton)
         await new Promise(resolve => setTimeout(resolve, 50))
@@ -808,6 +829,57 @@ describe('AppointmentsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: /mantener/i }))
 
       expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+    })
+    // #688 part 4: the delete dialog warns that executed work keeps billing.
+    describe('executed-work warning (#688 part 4)', () => {
+      const executedItem = {
+        id: 'bi1',
+        budgetId: 'b1',
+        description: 'Endodoncia',
+        toothNumber: '16',
+        quantity: 1,
+        unitPrice: '200',
+        totalPrice: '200',
+        plannedAppointmentType: null,
+        status: 'EXECUTED',
+        notes: null,
+        order: 0,
+        roles: ['EXECUTED'],
+      }
+
+      async function openDeleteDialog(appointment: Appointment) {
+        vi.useRealTimers()
+        mockAppointmentsState.appointments = [appointment]
+        renderAppointmentsPage()
+        fireEvent.click(screen.getAllByRole('button', { name: /eliminar/i })[0])
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 10))
+        })
+      }
+
+      it('D-1: lists the EXECUTED item with keepsBilling and doNotRecreate, asking for that appointment id', async () => {
+        mockGetAppointmentBudgetItems.mockResolvedValue([executedItem])
+        await openDeleteDialog(mockAppointment1)
+
+        expect(mockGetAppointmentBudgetItems).toHaveBeenCalledWith('1')
+        expect(screen.getByText('En esta cita se realizaron estos trabajos:')).toBeInTheDocument()
+        expect(screen.getByText(/Endodoncia \(16\)/)).toBeInTheDocument()
+        expect(screen.getByText('Siguen cobrándose en la cuenta del paciente aunque borres la cita.')).toBeInTheDocument()
+        expect(screen.getByText(/No la borres para volver a cargarla/)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /confirmar/i })).not.toBeDisabled()
+
+        vi.useFakeTimers()
+      })
+
+      it('D-6: shows the recorded-payment warning when hasRecordedPayment', async () => {
+        mockGetAppointmentBudgetItems.mockResolvedValue([])
+        await openDeleteDialog({ ...mockAppointment1, hasRecordedPayment: true, recordedPaidAmount: 75 })
+
+        // t() is mocked here without interpolation: the key is what renders.
+        expect(screen.getByText('payments.cancelWithRecordedPayment')).toBeInTheDocument()
+
+        vi.useFakeTimers()
+      })
     })
   })
 

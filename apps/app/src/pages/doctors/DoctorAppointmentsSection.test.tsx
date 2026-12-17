@@ -9,10 +9,12 @@ import type { Appointment } from '@/lib/appointment-api'
 
 const mockGetAppointmentsByDoctor = vi.fn()
 const mockDeleteAppointment = vi.fn()
+const mockGetAppointmentBudgetItems = vi.fn()
 
 vi.mock('@/lib/appointment-api', () => ({
   getAppointmentsByDoctor: (...args: unknown[]) => mockGetAppointmentsByDoctor(...args),
   deleteAppointment: (...args: unknown[]) => mockDeleteAppointment(...args),
+  getAppointmentBudgetItems: (...args: unknown[]) => mockGetAppointmentBudgetItems(...args),
   getStatusBadgeClasses: () => 'bg-blue-100 text-blue-800',
   formatTimeRange: (start: string, end: string) => {
     const s = new Date(start)
@@ -154,6 +156,7 @@ describe('DoctorAppointmentsSection', () => {
     // Expanded by default so cards/menus are reachable without an extra click.
     localStorage.setItem('doctor-appointments-collapsed', 'false')
     mockGetAppointmentsByDoctor.mockResolvedValue([upcomingAppointment])
+    mockGetAppointmentBudgetItems.mockResolvedValue([])
   })
 
   it('renders the appointment card with patient name once expanded', async () => {
@@ -214,7 +217,10 @@ describe('DoctorAppointmentsSection', () => {
       })
 
       fireEvent.click(screen.getByLabelText('common.options'))
-      fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      // Flush the executed-work check inside act() so React does not warn.
+      await act(async () => {
+        fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      })
 
       // paidConsultationAppointment.recordedPaidAmount === 75; formatCurrency
       // is mocked to `$${amount}`.
@@ -235,9 +241,12 @@ describe('DoctorAppointmentsSection', () => {
       })
 
       fireEvent.click(screen.getByLabelText('common.options'))
-      fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      // Flush the executed-work check inside act() so React does not warn.
+      await act(async () => {
+        fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      })
 
-      expect(screen.getByText('appointments.confirmCancel')).toBeInTheDocument()
+      expect(screen.getByText('appointments.deleteConfirm.message')).toBeInTheDocument()
       expect(screen.queryByText(/payments\.cancelWithRecordedPayment/)).not.toBeInTheDocument()
     })
 
@@ -249,9 +258,69 @@ describe('DoctorAppointmentsSection', () => {
       })
 
       fireEvent.click(screen.getByLabelText('common.options'))
-      fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      // Flush the executed-work check inside act() so React does not warn.
+      await act(async () => {
+        fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      })
 
       expect(screen.queryByText(/payments\.cancelWithRecordedPayment/)).not.toBeInTheDocument()
+    })
+  })
+
+  // --------------------------------------------------------------------------
+  // Executed work keeps billing when the appointment is deleted (#688 part 4)
+  // --------------------------------------------------------------------------
+
+  describe('delete confirmation: executed work (#688 part 4)', () => {
+    function budgetItem(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'bi1',
+        budgetId: 'b1',
+        description: 'Endodoncia',
+        toothNumber: '16',
+        quantity: 1,
+        unitPrice: '200',
+        totalPrice: '200',
+        plannedAppointmentType: null,
+        status: 'EXECUTED',
+        notes: null,
+        order: 0,
+        roles: ['EXECUTED'],
+        ...overrides,
+      }
+    }
+
+    async function openDelete(name = 'Limpieza') {
+      await waitFor(() => {
+        expect(screen.getByText(name)).toBeInTheDocument()
+      })
+      fireEvent.click(screen.getByLabelText('common.options'))
+      // Flush the executed-work check inside act() so React does not warn.
+      await act(async () => {
+        fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      })
+    }
+
+    it('D-1: lists the EXECUTED item and shows keepsBilling + doNotRecreate, asking for that appointment id', async () => {
+      mockGetAppointmentBudgetItems.mockResolvedValue([budgetItem()])
+      renderSection()
+      await openDelete()
+
+      expect(await screen.findByText('appointments.deleteConfirm.executedTitle')).toBeInTheDocument()
+      expect(screen.getByText('Endodoncia (16) · $200')).toBeInTheDocument()
+      expect(screen.getByText('appointments.deleteConfirm.keepsBilling')).toBeInTheDocument()
+      expect(screen.getByText('appointments.deleteConfirm.doNotRecreate')).toBeInTheDocument()
+      expect(mockGetAppointmentBudgetItems).toHaveBeenCalledWith('a1')
+    })
+
+    it('D-6: still shows the recorded-payment warning on this surface', async () => {
+      mockGetAppointmentsByDoctor.mockResolvedValue([paidConsultationAppointment])
+      renderSection()
+      await openDelete('Consulta pagada')
+
+      expect(
+        screen.getByText('payments.cancelWithRecordedPayment:{"amount":"$75"}')
+      ).toBeInTheDocument()
     })
   })
 
@@ -269,10 +338,14 @@ describe('DoctorAppointmentsSection', () => {
       })
 
       fireEvent.click(screen.getByLabelText('common.options'))
-      fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      // Flush the executed-work check inside act() so React does not warn.
+      await act(async () => {
+        fireEvent.click(screen.getByText('appointments.cancelAppointment'))
+      })
 
       const cancelButtons = screen.getAllByText('appointments.cancelAppointment')
       const confirmButton = cancelButtons[cancelButtons.length - 1]
+      await waitFor(() => expect(confirmButton.closest('button')).not.toBeDisabled())
       await act(async () => {
         fireEvent.click(confirmButton)
       })
