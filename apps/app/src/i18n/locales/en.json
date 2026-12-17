@@ -1283,6 +1283,8 @@
     "enterPin": "Enter your 4-digit PIN",
     "wrongPin": "Wrong PIN. Try again.",
     "pinNotConfigured": "PIN not configured. Contact an administrator.",
+    "tooManyAttempts": "Too many attempts. Wait a few minutes and try again.",
+    "unlockError": "Could not unlock. Try again.",
     "noPinShort": "No PIN",
     "openProfileError": "Could not open the profile. Try again.",
     "sessionExpired": "Your session expired. Please sign in again.",

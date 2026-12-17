@@ -30,6 +30,17 @@ function isSessionFailure(e: unknown): boolean {
   return err.response?.status === 401 && err.response?.data?.error?.code !== 'INVALID_CREDENTIALS'
 }
 
+function pinLoginErrorKey(e: unknown): string {
+  if (isSessionFailure(e)) return 'lock.sessionExpired'
+  const err = e as { response?: { status?: number; data?: { error?: { code?: string } } } }
+  const status = err.response?.status
+  const code = err.response?.data?.error?.code
+  if (status === 401 && code === 'INVALID_CREDENTIALS') return 'lock.wrongPin'
+  if (status === 429) return 'lock.tooManyAttempts'
+  if (status === 400 && code === 'PIN_NOT_SET') return 'lock.pinNotConfigured'
+  return 'lock.unlockError'
+}
+
 export function LockScreen() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -99,9 +110,12 @@ export function LockScreen() {
     try {
       await pinLogin(selectedProfile.id, fullPin)
     } catch (e: unknown) {
-      setError(isSessionFailure(e) ? t('lock.sessionExpired') : t('lock.wrongPin'))
-      setShake(true)
-      setTimeout(() => setShake(false), 500)
+      const key = pinLoginErrorKey(e)
+      setError(t(key))
+      if (key === 'lock.wrongPin') {
+        setShake(true)
+        setTimeout(() => setShake(false), 500)
+      }
       resetPinInput()
     } finally {
       setLoading(false)
