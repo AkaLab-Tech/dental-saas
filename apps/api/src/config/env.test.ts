@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { env } from './env.js'
+import { restoreEnv } from '../test/restore-env.js'
 
 describe('env config', () => {
   it('should have default PORT of 5001', () => {
@@ -30,7 +31,7 @@ describe('env config — DATABASE_URL production refine', () => {
   })
 
   afterEach(() => {
-    process.env = { ...ORIGINAL_ENV }
+    restoreEnv(ORIGINAL_ENV)
     vi.restoreAllMocks()
   })
 
