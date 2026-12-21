@@ -457,6 +457,35 @@ The `start_interval` on the api, web and app healthchecks is a hypothesis: the p
 
 ---
 
+## Recomputing paid flags after a billing-rule change
+
+`Appointment.isPaid`, `Labwork.isPaid` and `BudgetItem.isPaid` are cached flags. After a billing-rule change the stale ones are corrected by the compiled script in the API image, with no code deploy. `<api-container>` is the API container name from `docker ps`.
+
+1. Wait until the new API container is healthy. During a deploy the old container may still be up with the old rules: run only in the new one.
+2. Run outside clinic hours. A visit cancelled between the tool's read and write can be left `isPaid = true`, and the check after apply cannot see it.
+3. Preview (writes nothing, the default):
+
+   ```bash
+   docker exec <api-container> node dist/scripts/recalc-paid-status.js --patients=<id>,<id>
+   ```
+
+4. Apply:
+
+   ```bash
+   docker exec <api-container> node dist/scripts/recalc-paid-status.js --patients=<id>,<id> --apply
+   ```
+
+5. Preview again and expect zero flags changed.
+
+Exactly one scope is required: `--patients=<id,id>`, `--tenant=<id>` or `--all`. Without one, or with an unknown id, it prints usage and exits 2 without writing. Output carries ids and counts only. Exit code 1 means a patient failed or did not converge.
+
+Limits and side effects:
+
+- Records that no longer bill (cancelled visits, deleted work) are not visited, so a flag stuck on one is not cleared here (tracked in #650).
+- Each flipped flag adds an `audit_log` row (see `docs/AUDIT-LOG.md`).
+
+---
+
 ## Troubleshooting
 
 ### Container Keeps Restarting

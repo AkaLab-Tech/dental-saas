@@ -849,8 +849,16 @@ async function getBillableItems(tenantId: string, patientId: string): Promise<Bi
     })),
   ]
 
-  // Sort by date ASC for FIFO
-  items.sort((a, b) => a.date.getTime() - b.date.getTime())
+  // Sort by date ASC for FIFO. Ties (budget items executed at one visit always
+  // share a date) fall back to type, then id, so the allocation does not
+  // depend on the row order the database happens to return.
+  const typeOrder = { appointment: 0, labwork: 1, budgetItem: 2 } as const
+  items.sort(
+    (a, b) =>
+      a.date.getTime() - b.date.getTime() ||
+      typeOrder[a.type] - typeOrder[b.type] ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  )
 
   return items
 }
