@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { restoreEnv } from '../test/restore-env.js'
 
 // Store original env values
 const originalEnv = { ...process.env }
@@ -12,7 +13,7 @@ describe('email.service', () => {
   })
 
   afterEach(() => {
-    process.env = { ...originalEnv }
+    restoreEnv(originalEnv)
     vi.restoreAllMocks()
   })
 
