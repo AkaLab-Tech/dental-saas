@@ -171,6 +171,21 @@ describe('Stats API', () => {
         price: 200,
       },
     })
+
+    // Soft-deleted labwork: must not show up in the dashboard counts (#809)
+    await prisma.labwork.create({
+      data: {
+        tenantId,
+        patientId,
+        lab: 'Test Lab',
+        date: new Date(),
+        note: 'Deleted Labwork',
+        isPaid: false,
+        isDelivered: false,
+        isActive: false,
+        price: 90,
+      },
+    })
   })
 
   afterAll(async () => {
@@ -207,6 +222,7 @@ describe('Stats API', () => {
       expect(res.body.data.totalPatients).toBe(1)
       expect(res.body.data.totalDoctors).toBe(1)
       expect(res.body.data.pendingLabworks).toBe(1)
+      expect(res.body.data.unpaidLabworks).toBe(1)
     })
 
     it('should return 401 without authentication', async () => {

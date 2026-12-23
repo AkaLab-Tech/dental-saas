@@ -21,6 +21,7 @@ import { prisma } from '@dental/database'
 import { getOverviewStats } from './stats.service.js'
 import { listDebtors, recalculatePaidStatus } from './payment.service.js'
 import { deleteAppointment } from './appointment.service.js'
+import { deleteLabwork } from './labwork.service.js'
 
 describe('stats.service — getOverviewStats pendingPayments (#396)', () => {
   let tenantId: string
@@ -215,6 +216,19 @@ describe('stats.service — getOverviewStats pendingPayments (#396)', () => {
 
     expect(overview.pendingPayments).toBe(0)
     expect(await listDebtors(tenantId)).toEqual([])
+  })
+
+  it('excludes soft-deleted labworks from the pending and unpaid labwork counts (#809)', async () => {
+    await seedLabwork(partialId, 43.75, { isDelivered: false, isPaid: false })
+    const deleted = await seedLabwork(partialId, 61.2, { isDelivered: false, isPaid: false })
+    await seedLabwork(partialId, 27.9, { isDelivered: true, isPaid: true })
+
+    const result = await deleteLabwork(tenantId, deleted.id)
+    expect(result.success).toBe(true)
+
+    const overview = await getOverviewStats(tenantId)
+
+    expect(overview).toMatchObject({ pendingLabworks: 1, unpaidLabworks: 1 })
   })
 })
 
