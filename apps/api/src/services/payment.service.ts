@@ -867,13 +867,19 @@ export interface RecalculatePaidStatusResult {
   appointmentChanges: number
   labworkChanges: number
   budgetItemChanges: number
+  /** Appointments that bill nothing and had isPaid cleared; not in appointmentChanges. */
+  staleAppointmentChanges: number
 }
 
 /**
  * Recalculate isPaid status for all billable items of a patient using FIFO allocation.
  * Total active payments are distributed to items oldest-first, with
  * kind=APPOINTMENT payments earmarked to their own appointment first.
- * Budget items that no longer bill have their isPaid flag cleared.
+ * Budget items and appointments that no longer bill have their isPaid flag
+ * cleared. Labworks that no longer bill keep theirs: on a price-0 labwork it is
+ * the operator's manual toggle, one included in the appointment price stays
+ * true, and clearing deleted ones would raise the dashboard's unpaid-labworks
+ * count, which does not filter on isActive (#809).
  *
  * `options.dryRun` computes the same changes without writing them — used by
  * the recalc-paid-status backfill script to preview counts before applying.
@@ -932,6 +938,17 @@ export async function recalculatePaidStatus(
     budgetItemUpdates.push({ id, isPaid: false })
   }
 
+  // Same for appointments, deleted ones included.
+  const staleAppointments = await prisma.appointment.findMany({
+    where: {
+      tenantId,
+      patientId,
+      isPaid: true,
+      id: { notIn: items.filter((i) => i.type === 'appointment').map((i) => i.id) },
+    },
+    select: { id: true },
+  })
+
   // Auto-mark labworks with price included in appointment as paid
   const includedLabworks = await prisma.labwork.findMany({
     where: { tenantId, patientId, isActive: true, priceIncludedInAppointment: true, isPaid: false },
@@ -942,6 +959,7 @@ export async function recalculatePaidStatus(
     appointmentChanges: appointmentUpdates.length,
     labworkChanges: labworkUpdates.length + includedLabworks.length,
     budgetItemChanges: budgetItemUpdates.length,
+    staleAppointmentChanges: staleAppointments.length,
   }
 
   if (dryRun) {
@@ -952,6 +970,9 @@ export async function recalculatePaidStatus(
   const updates: Prisma.PrismaPromise<unknown>[] = []
   for (const u of appointmentUpdates) {
     updates.push(prisma.appointment.update({ where: { id: u.id }, data: { isPaid: u.isPaid } }))
+  }
+  for (const { id } of staleAppointments) {
+    updates.push(prisma.appointment.update({ where: { id }, data: { isPaid: false } }))
   }
   for (const u of labworkUpdates) {
     updates.push(prisma.labwork.update({ where: { id: u.id }, data: { isPaid: u.isPaid } }))

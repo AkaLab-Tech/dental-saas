@@ -229,12 +229,13 @@ describe('repairCancelledAppointmentPayments (#597)', () => {
 
   describe('guard 4: it touches nothing else', () => {
     it('a cancelled row without an earmark, a COMPLETED row with cost and payment, a soft-deleted cancelled row and a reversed payment are byte-identical', async () => {
-      const untouchedAppointments = [aC0, aOk, aDel]
+      const untouchedAppointments = [aC0, aOk]
       const untouchedPayments = [pOk, pDel, pDead]
       const before = {
         appointments: await Promise.all(untouchedAppointments.map(appointmentRow)),
         payments: await Promise.all(untouchedPayments.map(paymentRow)),
       }
+      const deletedBefore = await appointmentRow(aDel)
 
       await apply()
 
@@ -242,6 +243,10 @@ describe('repairCancelledAppointmentPayments (#597)', () => {
         appointments: await Promise.all(untouchedAppointments.map(appointmentRow)),
         payments: await Promise.all(untouchedPayments.map(paymentRow)),
       }).toEqual(before)
+      // The soft-deleted row is outside the repair's own writes. Its stale flag
+      // is cleared by the recalculation pass the repair runs (#806), and that
+      // is the only column that moves.
+      expect(await appointmentRow(aDel)).toEqual({ ...deletedBefore, isPaid: false, updatedAt: expect.any(Date) })
       // And none of them grew an event.
       expect(
         await prisma.patientPaymentEvent.count({
@@ -298,10 +303,13 @@ describe('repairCancelledAppointmentPayments (#597)', () => {
     })
   })
 
-  describe('recalculation is not what the repair relies on to clear the column', () => {
-    it('recalculatePaidStatus alone leaves the frozen isPaid on a cancelled row (the defect the repair exists for)', async () => {
+  describe('recalculation clears the column but does not replace the repair', () => {
+    it('recalculatePaidStatus alone clears the frozen isPaid (#806) and leaves the earmarked payments unconverted', async () => {
       await recalculatePaidStatus(fx.tenantId, p1)
-      expect((await appointmentRow(aC1)).isPaid).toBe(true)
+      expect((await appointmentRow(aC1)).isPaid).toBe(false)
+      expect(await paymentRow(pC1a)).toMatchObject({ kind: 'APPOINTMENT', appointmentId: aC1, note: 'Pago en consulta' })
+      expect(await paymentRow(pC1b)).toMatchObject({ kind: 'APPOINTMENT', appointmentId: aC1, note: null })
+      expect(await prisma.patientPaymentEvent.count({ where: { tenantId: fx.tenantId } })).toBe(0)
     })
   })
 

@@ -398,7 +398,9 @@ model Appointment {
 
   /// Cost of the appointment
   cost   Decimal? @db.Decimal(10, 2)
-  /// Whether payment has been received
+  /// Cache of "the patient's payments fully cover this visit's charge". Written
+  /// by recalculatePaidStatus from the FIFO allocation; false for a visit that
+  /// bills nothing.
   isPaid Boolean  @default(false)
 
   /// User ID who created this appointment

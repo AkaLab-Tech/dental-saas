@@ -17,11 +17,13 @@
  * Output carries ids and counts only, never patient names.
  *
  * Budget items that no longer bill get their flag cleared (counted with the
- * budget item changes).
+ * budget item changes). So do appointments that bill nothing (deleted,
+ * cancelled, or without a positive cost), counted as staleAppointmentChanges.
  *
- * Limit: appointments and labworks that no longer bill (cancelled visits,
- * deleted work) are not visited, so a flag stuck on one of them is not cleared
- * here (see #806).
+ * Limit: labworks that no longer bill keep their flag by design: on a price-0
+ * labwork it is the operator's manual toggle, one included in the appointment
+ * price stays true, and clearing deleted ones would raise the dashboard's
+ * unpaid-labworks count, which does not filter on isActive (#809).
  *
  * Production (compiled script in the API image, no code deploy needed):
  *   docker exec <api-container> node dist/scripts/recalc-paid-status.js --patients=<id>,<id>
@@ -135,7 +137,8 @@ export async function resolvePatients(scope: Scope): Promise<PatientRef[]> {
   return rows.map((r) => ({ tenantId: r.tenantId, patientId: r.id }))
 }
 
-const total = (r: RecalculatePaidStatusResult) => r.appointmentChanges + r.labworkChanges + r.budgetItemChanges
+const total = (r: RecalculatePaidStatusResult) =>
+  r.appointmentChanges + r.labworkChanges + r.budgetItemChanges + r.staleAppointmentChanges
 
 /**
  * Preview: one dry run. Apply: write, then re-check with a dry run and write
@@ -152,7 +155,12 @@ export async function processPatient(
     return { tenantId, patientId, counts, applies: 0, converged: true }
   }
 
-  const counts: RecalculatePaidStatusResult = { appointmentChanges: 0, labworkChanges: 0, budgetItemChanges: 0 }
+  const counts: RecalculatePaidStatusResult = {
+    appointmentChanges: 0,
+    labworkChanges: 0,
+    budgetItemChanges: 0,
+    staleAppointmentChanges: 0,
+  }
   let applies = 0
   while (applies < MAX_APPLIES) {
     const result = await recalc(tenantId, patientId)
@@ -160,6 +168,7 @@ export async function processPatient(
     counts.appointmentChanges += result.appointmentChanges
     counts.labworkChanges += result.labworkChanges
     counts.budgetItemChanges += result.budgetItemChanges
+    counts.staleAppointmentChanges += result.staleAppointmentChanges
     if (total(await recalc(tenantId, patientId, { dryRun: true })) === 0) {
       return { tenantId, patientId, counts, applies, converged: true }
     }
@@ -182,7 +191,7 @@ export async function runRecalc(
     applied: options.apply,
     processed: 0,
     changed: 0,
-    totals: { appointmentChanges: 0, labworkChanges: 0, budgetItemChanges: 0 },
+    totals: { appointmentChanges: 0, labworkChanges: 0, budgetItemChanges: 0, staleAppointmentChanges: 0 },
     outcomes: [],
     errors: [],
     notConverged: [],
@@ -199,6 +208,7 @@ export async function runRecalc(
         summary.totals.appointmentChanges += outcome.counts.appointmentChanges
         summary.totals.labworkChanges += outcome.counts.labworkChanges
         summary.totals.budgetItemChanges += outcome.counts.budgetItemChanges
+        summary.totals.staleAppointmentChanges += outcome.counts.staleAppointmentChanges
       }
     } catch (error) {
       summary.errors.push({ ...ref, message: errorText(error) })
@@ -217,7 +227,8 @@ export function formatSummary(summary: RecalcSummary, scope: Scope): string {
     const applies = o.applies > 1 ? `, applies ${o.applies}` : ''
     lines.push(
       `tenant ${o.tenantId} patient ${o.patientId}: appointments ${o.counts.appointmentChanges}, ` +
-        `labworks ${o.counts.labworkChanges}, budget items ${o.counts.budgetItemChanges}${applies}`
+        `labworks ${o.counts.labworkChanges}, budget items ${o.counts.budgetItemChanges}, ` +
+        `staleAppointmentChanges ${o.counts.staleAppointmentChanges}${applies}`
     )
   }
   for (const r of summary.notConverged) {
@@ -231,7 +242,8 @@ export function formatSummary(summary: RecalcSummary, scope: Scope): string {
     `Patients processed: ${summary.processed}`,
     `Patients changed: ${summary.changed}`,
     `Flags changed: appointments ${summary.totals.appointmentChanges}, labworks ${summary.totals.labworkChanges}, ` +
-      `budget items ${summary.totals.budgetItemChanges}`,
+      `budget items ${summary.totals.budgetItemChanges}, ` +
+      `staleAppointmentChanges ${summary.totals.staleAppointmentChanges}`,
     `Errors: ${summary.errors.length}`
   )
   if (!summary.applied) lines.push('Nothing was modified. Re-run with --apply to write.')

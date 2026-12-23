@@ -67,7 +67,12 @@ function flagDiff(before: Flags, after: Flags): RecalculatePaidStatusResult {
   for (const key of Object.keys(after)) {
     if (before[key] !== after[key]) diff[key.split(':')[0] as keyof typeof diff]++
   }
-  return { appointmentChanges: diff.appointment, labworkChanges: diff.labwork, budgetItemChanges: diff.budgetItem }
+  return {
+    appointmentChanges: diff.appointment,
+    labworkChanges: diff.labwork,
+    budgetItemChanges: diff.budgetItem,
+    staleAppointmentChanges: 0,
+  }
 }
 
 /** The flags the billing rule implies for the patient right now. */
@@ -91,7 +96,7 @@ function expectMatchesAllocation(actual: Flags, expected: Flags) {
   for (const [key, paid] of Object.entries(actual)) if (!(key in expected)) expect(paid).toBe(false)
 }
 
-const zero: RecalculatePaidStatusResult = { appointmentChanges: 0, labworkChanges: 0, budgetItemChanges: 0 }
+const zero: RecalculatePaidStatusResult = { appointmentChanges: 0, labworkChanges: 0, budgetItemChanges: 0, staleAppointmentChanges: 0 }
 
 describe('recalc-paid-status (#796)', () => {
   let fx: VisitPaymentFixture
@@ -241,7 +246,7 @@ describe('recalc-paid-status (#796)', () => {
       const after = await readFlags(tenantId)
       const diff = flagDiff(before, after)
       // Independent of the script's own numbers: two flags turned off, one on.
-      expect(diff).toEqual({ appointmentChanges: 1, labworkChanges: 1, budgetItemChanges: 1 })
+      expect(diff).toEqual({ appointmentChanges: 1, labworkChanges: 1, budgetItemChanges: 1, staleAppointmentChanges: 0 })
       expect(code).toBeUndefined()
       expect(out).toContain(
         `tenant ${tenantId} patient ${patientId}: appointments ${diff.appointmentChanges}, ` +
@@ -282,7 +287,7 @@ describe('recalc-paid-status (#796)', () => {
       expect(after[`budgetItem:${lineId}`]).toBe(true)
       expect(after[`appointment:${visitId}`]).toBe(false)
       expect(after[`labwork:${labworkId}`]).toBe(false)
-      expect(summary.totals).toEqual({ appointmentChanges: 1, labworkChanges: 1, budgetItemChanges: 1 })
+      expect(summary.totals).toEqual({ appointmentChanges: 1, labworkChanges: 1, budgetItemChanges: 1, staleAppointmentChanges: 0 })
       // Every billable row matches the allocation; the deleted costless visit bills
       // nothing itself and was never flagged.
       const expected = await expectedFlags(tenantId, patientId, 1300)
@@ -303,7 +308,7 @@ describe('recalc-paid-status (#796)', () => {
 
       const summary = await runRecalc({ scope: { kind: 'patients', patientIds: [patientId] }, apply: false }, spy)
 
-      expect(summary.totals).toEqual({ appointmentChanges: 1, labworkChanges: 1, budgetItemChanges: 1 })
+      expect(summary.totals).toEqual({ appointmentChanges: 1, labworkChanges: 1, budgetItemChanges: 1, staleAppointmentChanges: 0 })
       expect(spy.mock.calls.map((c) => c[2])).toEqual([{ dryRun: true }])
       expect(await readFlags(tenantId)).toEqual(before)
       expect(formatSummary(summary, { kind: 'patients', patientIds: [patientId] })).toContain(
@@ -377,7 +382,7 @@ describe('recalc-paid-status (#796)', () => {
     it('clears a paid flag that no active payment backs', async () => {
       const { patientId, visitId } = await paidWithNoMoney(true)
       const summary = await runRecalc({ scope: { kind: 'patients', patientIds: [patientId] }, apply: true })
-      expect(summary.totals).toEqual({ appointmentChanges: 1, labworkChanges: 0, budgetItemChanges: 0 })
+      expect(summary.totals).toEqual({ appointmentChanges: 1, labworkChanges: 0, budgetItemChanges: 0, staleAppointmentChanges: 0 })
       expect((await prisma.appointment.findUniqueOrThrow({ where: { id: visitId } })).isPaid).toBe(false)
     })
 
@@ -413,14 +418,14 @@ describe('recalc-paid-status (#796)', () => {
       expect((await prisma.appointment.findUniqueOrThrow({ where: { id: visitId } })).isPaid).toBe(true)
       expect(outcome.applies).toBe(2)
       expect(outcome.converged).toBe(true)
-      expect(outcome.counts).toEqual({ appointmentChanges: 1, labworkChanges: 0, budgetItemChanges: 0 })
+      expect(outcome.counts).toEqual({ appointmentChanges: 1, labworkChanges: 0, budgetItemChanges: 0, staleAppointmentChanges: 0 })
       expectMatchesAllocation(await readFlags(tenantId), await expectedFlags(tenantId, patientId, 500))
     })
 
     it('reports "not converged" and exits 1 when three writes do not settle it', async () => {
       const { patientId } = await staleScene()
       const neverSettles: Recalc = async (_t, _p, o) =>
-        o?.dryRun ? { appointmentChanges: 1, labworkChanges: 0, budgetItemChanges: 0 } : zero
+        o?.dryRun ? { appointmentChanges: 1, labworkChanges: 0, budgetItemChanges: 0, staleAppointmentChanges: 0 } : zero
 
       const outcome = await processPatient({ tenantId, patientId }, true, neverSettles)
       expect(outcome.applies).toBe(MAX_APPLIES)
@@ -430,6 +435,65 @@ describe('recalc-paid-status (#796)', () => {
       const { code, out } = await runCli([`--patients=${patientId}`, '--apply'], neverSettles)
       expect(out).toContain(`tenant ${tenantId} patient ${patientId}: not converged`)
       expect(code).toBe(1)
+    })
+  })
+
+  // ------------------------------------------------------------------
+  // #806: flags on appointments that bill nothing have their own counter
+  // ------------------------------------------------------------------
+  describe('staleAppointmentChanges', () => {
+    async function withStaleVisits(role: string, count: number) {
+      const patientId = await fx.newPatient(role)
+      for (let day = 1; day <= count; day++) {
+        await fx.appointment(patientId, day, 100, { status: 'CANCELLED', isPaid: true })
+      }
+      return patientId
+    }
+
+    it('prints the counter per patient and in the totals, and a second run reads 0', async () => {
+      const two = await withStaleVisits('two', 2)
+      const one = await withStaleVisits('one', 1)
+      const before = await readFlags(tenantId)
+      const lines = [
+        `tenant ${tenantId} patient ${two}: appointments 0, labworks 0, budget items 0, staleAppointmentChanges 2`,
+        `tenant ${tenantId} patient ${one}: appointments 0, labworks 0, budget items 0, staleAppointmentChanges 1`,
+        'Flags changed: appointments 0, labworks 0, budget items 0, staleAppointmentChanges 3',
+        'Patients changed: 2',
+      ]
+
+      const preview = await runCli([`--patients=${two},${one}`])
+      for (const line of lines) expect(preview.out).toContain(line)
+      expect(await readFlags(tenantId)).toEqual(before)
+
+      const applied = await runCli([`--patients=${two},${one}`, '--apply'])
+      for (const line of lines) expect(applied.out).toContain(line)
+      expect(applied.code).toBeUndefined()
+      expect(Object.values(await readFlags(tenantId))).toEqual([false, false, false])
+
+      const again = await runCli([`--patients=${two},${one}`, '--apply'])
+      expect(again.out).toContain('Flags changed: appointments 0, labworks 0, budget items 0, staleAppointmentChanges 0')
+      expect(again.out).toContain('Patients changed: 0')
+    })
+
+    it('a stale flag left after a write triggers another write, and both are summed', async () => {
+      const results = [1, 1, 1, 0].map((n) => ({ ...zero, staleAppointmentChanges: n }))
+      const recalc = vi.fn<Recalc>((async () => results.shift()!) as Recalc)
+
+      const outcome = await processPatient({ tenantId, patientId: 'unused' }, true, recalc)
+
+      expect(recalc.mock.calls.map((c) => c[2]?.dryRun ?? false)).toEqual([false, true, false, true])
+      expect(outcome.applies).toBe(2)
+      expect(outcome.converged).toBe(true)
+      expect(outcome.counts).toEqual({ ...zero, staleAppointmentChanges: 2 })
+    })
+
+    it('reports "not converged" when only the stale counter never reaches 0', async () => {
+      const neverSettles: Recalc = async (_t, _p, o) => (o?.dryRun ? { ...zero, staleAppointmentChanges: 1 } : zero)
+
+      const outcome = await processPatient({ tenantId, patientId: 'unused' }, true, neverSettles)
+
+      expect(outcome.applies).toBe(MAX_APPLIES)
+      expect(outcome.converged).toBe(false)
     })
   })
 

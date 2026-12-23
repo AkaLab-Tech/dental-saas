@@ -1795,16 +1795,18 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
       await expectPaymentUntouched(fixture, RECORD_2_TYPED_COST)
     })
 
-    it('neither money-moving branch fired: the row stayed SCHEDULED and isPaid', async () => {
+    it('neither money-moving branch fired: the row stayed SCHEDULED, and the costless visit reads unpaid', async () => {
       const after = await prisma.appointment.findUniqueOrThrow({
         where: { id: fixture.appointmentId },
         select: { status: true, isPaid: true },
       })
-      // `cancelledNow` would have written isPaid false and an ADVANCE;
-      // `restoredNow` needs a CANCELLED row to start from. Neither can be true
-      // here, and the observable consequences of both are absent.
+      // `cancelledNow` would have written an ADVANCE and a CANCELLED status;
+      // `restoredNow` needs a CANCELLED row to start from. The status here and
+      // the untouched payment above show neither ran. isPaid is false for a
+      // different reason: the visit no longer has a cost, so the recalculation
+      // clears its flag (#806).
       expect(after.status).toBe('SCHEDULED')
-      expect(after.isPaid).toBe(true)
+      expect(after.isPaid).toBe(false)
     })
 
     it('the balance is the item price against the same 1500 paid: 3000 - 1500 = 1500 outstanding', async () => {
@@ -1978,8 +1980,8 @@ describe('remainingBudgetProjection excludes exactly what the EXECUTED link bill
           })
         ).isPaid
       ).toBe(false)
-      // So G7-A's "still APPOINTMENT, still isPaid" assertions are not green
-      // because nothing in this code path can ever change those columns.
+      // So G7-A's "still APPOINTMENT" assertion is not green because nothing in
+      // this code path can ever change that column.
     })
   })
 

@@ -482,8 +482,30 @@ Exactly one scope is required: `--patients=<id,id>`, `--tenant=<id>` or `--all`.
 Limits and side effects:
 
 - Budget items that no longer bill (sent back to pending, superseded by a typed visit cost, or in an inactive budget) are cleared to `isPaid = false`.
-- Appointments and labworks that no longer bill (cancelled visits, deleted work) are not visited, so a flag stuck on one is not cleared here (tracked in #806).
+- Appointments that bill nothing (deleted, cancelled, or without a positive cost) are cleared to `isPaid = false`, reported as `staleAppointmentChanges`.
+- Labworks that no longer bill keep their flag, on purpose: on a price-0 labwork it is the operator's manual toggle, one included in the appointment price stays `true`, and clearing deleted ones would raise the dashboard's unpaid-labworks count, which does not filter on `isActive` (#809).
 - Each flipped flag adds an `audit_log` row (see `docs/AUDIT-LOG.md`).
+
+### Rollout for the appointment rule (#806): census first
+
+1. Before merge: Mike runs `apps/api/src/scripts/census-806-stale-ispaid.sql` with psql inside the `dental-postgres` container and pastes the bucket table, counts only, into the PR:
+
+   ```bash
+   docker exec -i dental-postgres psql -q -A -t -F '|' -U <user> -d <db> < census-806-stale-ispaid.sql | grep -v '^ROW|'
+   ```
+
+2. Stop before merging if any of these holds:
+   - the C guard (an active earmark on a cancelled visit, `GUARD` line) is above 0;
+   - C has rows in the current or previous month (the accrual dashboard drops; the product lead approves the number first);
+   - the labwork "deleted, price > 0" bucket is large enough that the product lead wants it handled in this task (re-plan).
+3. After the deploy: Mike runs the preview:
+
+   ```bash
+   docker exec <api-container> node dist/scripts/recalc-paid-status.js --all
+   ```
+
+   The `staleAppointmentChanges` total must be at most D + C + N + Z from the census; if it is greater, stop and do not run `--apply`. `appointments`, `labworks` and `budget items` should match the last pre-deploy preview except for clinic edits; a jump is also a stop.
+4. Mike runs `--all --apply`, then the preview again: `staleAppointmentChanges` reads 0 and the exit code is 0. Every flipped flag adds an `audit_log` row.
 
 ---
 

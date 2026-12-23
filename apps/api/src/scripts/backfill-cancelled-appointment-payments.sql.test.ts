@@ -156,7 +156,9 @@ interface Seeded {
  *
  * The positive appointments deliberately carry BOTH isPaid values (true on
  * deletedCompleted, false on deletedScheduled), so a blanket write to the
- * column in either direction is visible to the isPaid guard.
+ * column in either direction is visible to the isPaid guard. The settle pass
+ * at the end of the seed clears the flag on deleted visits (#806), so the two
+ * isPaid guards stamp it back with freezeIsPaid.
  */
 async function seed(fx: CancelledFixture, withOpenDebt = false): Promise<Seeded> {
   const one = await fx.newPatient('holder-one')
@@ -236,6 +238,18 @@ async function seed(fx: CancelledFixture, withOpenDebt = false): Promise<Seeded>
   for (const patientId of settled) await recalculatePaidStatus(fx.tenantId, patientId)
 
   return { appointments, payments, patients, settled }
+}
+
+/**
+ * A stale isPaid=true on the deleted visits, written directly: the seed's
+ * settle pass clears it (#806), and the isPaid guards need a true value on a
+ * converted appointment to see a blanket write of false.
+ */
+async function freezeIsPaid(seeded: Seeded) {
+  await prisma.appointment.updateMany({
+    where: { id: { in: [seeded.appointments.deletedCompleted, seeded.appointments.deletedCancelled] } },
+    data: { isPaid: true },
+  })
 }
 
 /** Post-state by role, with ids and timestamps left out. */
@@ -576,6 +590,7 @@ describe('backfill-cancelled-appointment-payments.sql (#715)', () => {
     // in EITHER direction shows up here.
     it('does not write appointments.isPaid', async () => {
       const b = await seed(fxSql)
+      await freezeIsPaid(b)
       const before = await isPaidByRole(b.appointments)
       runSql(true)
       const after = await isPaidByRole(b.appointments)
@@ -593,6 +608,7 @@ describe('backfill-cancelled-appointment-payments.sql (#715)', () => {
     // rows really were converted in the same run.
     it('converts the payments while leaving isPaid alone in the same run', async () => {
       const b = await seed(fxSql)
+      await freezeIsPaid(b)
       runSql(true)
 
       const converted = await prisma.patientPayment.findMany({
