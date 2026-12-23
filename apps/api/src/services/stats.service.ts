@@ -162,11 +162,11 @@ export async function getOverviewStats(tenantId: string, doctorId?: string): Pro
     }),
     // Pending labworks (not delivered)
     prisma.labwork.count({
-      where: { tenantId, isDelivered: false },
+      where: { tenantId, isActive: true, isDelivered: false },
     }),
     // Unpaid labworks
     prisma.labwork.count({
-      where: { tenantId, isPaid: false },
+      where: { tenantId, isActive: true, isPaid: false },
     }),
     // Task #395: cash collected this month, from PatientPayment. The previous
     // version summed appointment `cost` bucketed by `startTime` and gated on
