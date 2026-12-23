@@ -873,6 +873,7 @@ export interface RecalculatePaidStatusResult {
  * Recalculate isPaid status for all billable items of a patient using FIFO allocation.
  * Total active payments are distributed to items oldest-first, with
  * kind=APPOINTMENT payments earmarked to their own appointment first.
+ * Budget items that no longer bill have their isPaid flag cleared.
  *
  * `options.dryRun` computes the same changes without writing them — used by
  * the recalc-paid-status backfill script to preview counts before applying.
@@ -915,6 +916,20 @@ export async function recalculatePaidStatus(
         budgetItemUpdates.push({ id: item.id, isPaid: shouldBePaid })
       }
     }
+  }
+
+  // The allocation only visits items that bill, so a flag left on an item that
+  // stopped billing has to be cleared separately (inactive budgets included).
+  const staleBudgetItems = await prisma.budgetItem.findMany({
+    where: {
+      budget: { tenantId, patientId },
+      isPaid: true,
+      id: { notIn: items.filter((i) => i.type === 'budgetItem').map((i) => i.id) },
+    },
+    select: { id: true },
+  })
+  for (const { id } of staleBudgetItems) {
+    budgetItemUpdates.push({ id, isPaid: false })
   }
 
   // Auto-mark labworks with price included in appointment as paid

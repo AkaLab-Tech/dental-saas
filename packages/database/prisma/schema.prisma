@@ -726,7 +726,8 @@ model BudgetItem {
   order                  Int              @default(0)
   /// Cache of "the patient's payments fully cover this item's charge". Separate
   /// from `status` on purpose: EXECUTED says the work was done, not that it was
-  /// paid. Written by recalculatePaidStatus from the FIFO allocation.
+  /// paid. Written by recalculatePaidStatus from the FIFO allocation; false for
+  /// an item that bills nothing.
   isPaid                 Boolean          @default(false)
 
   createdAt DateTime @default(now())

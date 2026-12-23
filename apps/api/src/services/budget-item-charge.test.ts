@@ -8,8 +8,9 @@ import {
   listBillableItems,
   recalculatePaidStatus,
 } from './payment.service.js'
-import { getAppointmentsByPatient } from './appointment.service.js'
 import { confirmExecutedBudgetItems } from './budget-appointment.service.js'
+import { updateBudgetItem } from './budget.service.js'
+import { deleteAppointment, getAppointmentsByPatient } from './appointment.service.js'
 
 /**
  * Task #544: an executed budget item must create a charge.
@@ -619,6 +620,135 @@ describe('executed budget item creates a charge (#544)', () => {
         data: { totalDebt: 0, totalPaid: 1300, outstanding: 0, credit: 1300 },
       })
       expect((await computeOutstandingByPatient(tenantId)).get(patientId)).toBeUndefined()
+    })
+  })
+
+  // --------------------------------------------------------------------
+  // Task #650: a budget item that stops billing must not keep isPaid = true.
+  // recalculatePaidStatus only allocates over billable items, so the flag of
+  // one that left that set has to be cleared explicitly.
+  // --------------------------------------------------------------------
+  describe('stale isPaid on a budget item that no longer bills (#650)', () => {
+    const isPaidOf = async (itemId: string) =>
+      (await prisma.budgetItem.findUniqueOrThrow({ where: { id: itemId } })).isPaid
+
+    // Executed on a costless visit and paid by an advance, through the real
+    // execution path, so isPaid = true is written by the service itself.
+    async function seedExecutedAndPaid(label: string) {
+      const patientId = await newPatient(label)
+      await seedAdvance(patientId, 22500)
+      const appt = await seedAppointment(patientId, at(0), null)
+      const item = await seedBudgetItem(patientId, 5500, 'SCHEDULED')
+      await link(item.id, appt.id, 'SCHEDULED')
+      const confirmed = await confirmExecutedBudgetItems(tenantId, appt.id, [item.id], null)
+      expect(confirmed.success).toBe(true)
+      expect(await isPaidOf(item.id)).toBe(true)
+      return { patientId, appt, item }
+    }
+
+    it('G1 - undo: sending an executed, paid item back to PENDING clears isPaid', async () => {
+      const { patientId, item } = await seedExecutedAndPaid('StaleUndo')
+
+      const updated = await updateBudgetItem(tenantId, item.budgetId, item.id, { status: 'PENDING' })
+
+      expect(updated.success).toBe(true)
+      expect(await listBillableItems(tenantId, patientId)).toEqual([])
+      expect(await isPaidOf(item.id)).toBe(false)
+    })
+
+    it('G2 - superseded: typing a cost on the visit clears isPaid on its executed item', async () => {
+      const { patientId, appt, item } = await seedExecutedAndPaid('StaleSuperseded')
+      await prisma.appointment.update({ where: { id: appt.id }, data: { cost: 4100 } })
+
+      await recalculatePaidStatus(tenantId, patientId)
+
+      expect((await listBillableItems(tenantId, patientId)).map((b) => b.id)).toEqual([appt.id])
+      expect(await isPaidOf(item.id)).toBe(false)
+    })
+
+    it('G3 - inactive budget: recalc clears isPaid on an item of an inactive budget', async () => {
+      const patientId = await newPatient('StaleInactiveBudget')
+      // Stands in for a row written before #639. Today's API cannot produce
+      // this state, so the fixture writes it directly.
+      const item = await seedBudgetItem(patientId, 4900, 'EXECUTED', { budgetIsActive: false })
+      await prisma.budgetItem.update({ where: { id: item.id }, data: { isPaid: true } })
+
+      const result = await recalculatePaidStatus(tenantId, patientId)
+
+      expect(result.budgetItemChanges).toBe(1)
+      expect(await isPaidOf(item.id)).toBe(false)
+    })
+
+    it('G4 - dry run: reports the stale item without writing it, and reports 0 after the real run', async () => {
+      const { patientId, appt, item } = await seedExecutedAndPaid('StaleDryRun')
+      await prisma.appointment.update({ where: { id: appt.id }, data: { cost: 4100 } })
+
+      const preview = await recalculatePaidStatus(tenantId, patientId, { dryRun: true })
+      expect(preview.budgetItemChanges).toBe(1)
+      expect(await isPaidOf(item.id)).toBe(true)
+
+      const applied = await recalculatePaidStatus(tenantId, patientId)
+      expect(applied.budgetItemChanges).toBe(1)
+      expect(await isPaidOf(item.id)).toBe(false)
+
+      const after = await recalculatePaidStatus(tenantId, patientId, { dryRun: true })
+      expect(after.budgetItemChanges).toBe(0)
+    })
+
+    it('G5 - dead visit: deleting the only executed visit keeps the item billable and paid', async () => {
+      const { patientId, appt, item } = await seedExecutedAndPaid('StaleDeadVisit')
+
+      const deleted = await deleteAppointment(tenantId, appt.id, null)
+
+      expect(deleted.error).toBeUndefined()
+      expect((await listBillableItems(tenantId, patientId)).map((b) => b.id)).toEqual([item.id])
+      expect(await isPaidOf(item.id)).toBe(true)
+      const result = await recalculatePaidStatus(tenantId, patientId)
+      expect(result.budgetItemChanges).toBe(0)
+      expect(await isPaidOf(item.id)).toBe(true)
+    })
+
+    it('G6 - isolation: recalc leaves stale items of another patient and another tenant untouched', async () => {
+      async function seedStale(patientId: string) {
+        const item = await seedBudgetItem(patientId, 1700, 'PENDING')
+        await prisma.budgetItem.update({ where: { id: item.id }, data: { isPaid: true } })
+        return item
+      }
+      const patientId = await newPatient('StaleTarget')
+      const target = await seedStale(patientId)
+      const neighbour = await seedStale(await newPatient('StaleNeighbour'))
+
+      const other = await prisma.tenant.create({
+        data: { name: 'Budget Charge Other', slug: `budget-charge-other-${suffix}` },
+      })
+      try {
+        const foreignPatient = await prisma.patient.create({
+          data: { tenantId: other.id, firstName: 'Foreign', lastName: 'P' },
+        })
+        const foreign = await prisma.budgetItem.create({
+          data: {
+            description: 'item 2900',
+            unitPrice: 2900,
+            totalPrice: 2900,
+            isPaid: true,
+            budget: { create: { tenantId: other.id, patientId: foreignPatient.id } },
+          },
+        })
+
+        await recalculatePaidStatus(tenantId, patientId)
+        // Asking for another tenant's patient under this tenant finds nothing.
+        const crossTenant = await recalculatePaidStatus(tenantId, foreignPatient.id)
+
+        expect(crossTenant.budgetItemChanges).toBe(0)
+        expect(await isPaidOf(neighbour.id)).toBe(true)
+        expect(await isPaidOf(foreign.id)).toBe(true)
+        // The same run did clear the target, so the two above are not vacuous.
+        expect(await isPaidOf(target.id)).toBe(false)
+      } finally {
+        await prisma.budget.deleteMany({ where: { tenantId: other.id } })
+        await prisma.patient.deleteMany({ where: { tenantId: other.id } })
+        await prisma.tenant.delete({ where: { id: other.id } })
+      }
     })
   })
 })

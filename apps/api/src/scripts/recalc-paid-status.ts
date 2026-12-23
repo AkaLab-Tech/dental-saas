@@ -16,8 +16,12 @@
  * PREVIEW BY DEFAULT: nothing is written unless --apply is given.
  * Output carries ids and counts only, never patient names.
  *
- * Limit: records that no longer bill (cancelled visits, deleted work) are not
- * visited, so a flag stuck on one of them is not cleared here (see #650).
+ * Budget items that no longer bill get their flag cleared (counted with the
+ * budget item changes).
+ *
+ * Limit: appointments and labworks that no longer bill (cancelled visits,
+ * deleted work) are not visited, so a flag stuck on one of them is not cleared
+ * here (see #806).
  *
  * Production (compiled script in the API image, no code deploy needed):
  *   docker exec <api-container> node dist/scripts/recalc-paid-status.js --patients=<id>,<id>
