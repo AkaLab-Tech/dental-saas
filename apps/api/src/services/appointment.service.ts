@@ -483,7 +483,8 @@ type AllocationMaps = {
  * that may briefly lag if a write skipped recalc).
  *
  * Appointments not present in the map (cost null/0) get paidAmount=0 and
- * the persisted isPaid is preserved.
+ * the persisted isPaid, which recalculatePaidStatus keeps false for a visit
+ * that bills nothing.
  */
 function mergeAllocation(appointment: SafeAppointment, maps: AllocationMaps): SafeAppointment {
   const budgetItems = maps.budgetItems.get(appointment.id)

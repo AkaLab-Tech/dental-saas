@@ -215,7 +215,13 @@ describe('SQL half and script half agree (#597 guard 9)', () => {
 
       const scriptState = await postState(a)
       const sqlState = await postState(b)
-      expect(sqlState).toEqual(scriptState)
+      // One column differs, on a row outside the repair's population: the
+      // script's recalculation pass clears the stale flag on the soft-deleted
+      // visit (#806), and the SQL re-derives no paid-status cache. Every other
+      // role and column must still match.
+      const softDeleted = scriptState['appointment:softDeleted'] as Record<string, unknown>
+      expect(softDeleted.isPaid).toBe(false)
+      expect(sqlState).toEqual({ ...scriptState, 'appointment:softDeleted': { ...softDeleted, isPaid: true } })
       // Not vacuous: the repair really happened on both sides.
       expect(scriptState['payment:frozenA']).toMatchObject({
         kind: 'ADVANCE',
