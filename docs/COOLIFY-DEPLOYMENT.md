@@ -481,7 +481,8 @@ Exactly one scope is required: `--patients=<id,id>`, `--tenant=<id>` or `--all`.
 
 Limits and side effects:
 
-- Records that no longer bill (cancelled visits, deleted work) are not visited, so a flag stuck on one is not cleared here (tracked in #650).
+- Budget items that no longer bill (sent back to pending, superseded by a typed visit cost, or in an inactive budget) are cleared to `isPaid = false`.
+- Appointments and labworks that no longer bill (cancelled visits, deleted work) are not visited, so a flag stuck on one is not cleared here (tracked in #806).
 - Each flipped flag adds an `audit_log` row (see `docs/AUDIT-LOG.md`).
 
 ---
