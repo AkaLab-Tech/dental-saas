@@ -3,7 +3,8 @@ import { useLabworksStore } from './labworks.store'
 import type { Labwork, LabworkStats } from '../lib/labwork-api'
 
 // Mock the labwork-api module
-vi.mock('../lib/labwork-api', () => ({
+vi.mock('../lib/labwork-api', async (importOriginal) => ({
+  isLabworkOverdue: (await importOriginal<typeof import('../lib/labwork-api')>()).isLabworkOverdue,
   getLabworks: vi.fn(),
   createLabwork: vi.fn(),
   updateLabwork: vi.fn(),
@@ -39,7 +40,6 @@ const mockLabwork: Labwork = {
   doctorIds: ['doctor-101'],
   doctors: [{ id: 'doctor-101', firstName: 'Ana', lastName: 'Gomez', isActive: true }],
   isActive: true,
-  deletedAt: null,
   createdAt: '2024-01-15T00:00:00Z',
   updatedAt: '2024-01-15T00:00:00Z',
   patient: {
@@ -68,7 +68,6 @@ const mockLabwork2: Labwork = {
   doctorIds: [],
   doctors: [],
   isActive: true,
-  deletedAt: null,
   createdAt: '2024-01-20T00:00:00Z',
   updatedAt: '2024-01-20T00:00:00Z',
   patient: null,

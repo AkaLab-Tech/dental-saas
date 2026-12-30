@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures/authed'
 
 /**
@@ -69,11 +70,112 @@ test.describe('Labworks — overdue indicator & filter', () => {
     await expect(page.getByText('Lab Atrasado E2E')).toBeVisible()
     await page.screenshot({ path: 'test-results/screenshots/labworks-overdue-filter-active.png', fullPage: true })
 
-    // Mutually exclusive with the status filter (task #243-B replaced the
-    // old "Estado de Entrega" delivery row — with its "Entregados" toggle —
-    // with a 4-state lifecycle row): selecting overdue must not leave
-    // "Recibido" (the closest analog to the old delivered state) active.
-    const receivedButton = page.getByRole('button', { name: 'Recibido', exact: true })
-    await expect(receivedButton).not.toHaveClass(/bg-green-50/)
+    // Mutually exclusive with the status filter (task #243-B): selecting
+    // overdue must not leave a lifecycle status active.
+    const sentButton = page.getByRole('button', { name: 'Enviado', exact: true })
+    await expect(sentButton).not.toHaveClass(/bg-amber-50/)
+  })
+})
+
+/** Screenshot at desktop and phone width, then restore the original viewport. */
+async function shootBothWidths(page: Page, name: string, { fullPage = true } = {}) {
+  const original = page.viewportSize()!
+  for (const [suffix, size] of [
+    ['desktop', original],
+    ['phone', { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(size)
+    await page.screenshot({
+      path: `test-results/screenshots/labworks-813-${name}-${suffix}.png`,
+      fullPage,
+      animations: 'disabled',
+    })
+  }
+  await page.setViewportSize(original)
+}
+
+/**
+ * Covers task #813 — the page opens on outstanding work, and deleting or
+ * restoring a work that charges a patient names the amount and the patient.
+ */
+test.describe('Labworks — views, receiving and restoring', () => {
+  test('receives a priced work, deletes it and restores it from Eliminados', async ({ authedPage: page }) => {
+    const lab = 'Lab Vistas E2E'
+    const patient = 'Cargo E2E'
+    const removeCharge = new RegExp(`Se quitará el cargo de [A-Z]{3}\\s150\\.00 de la cuenta de ${patient}\\.`)
+    const addCharge = new RegExp(`Se volverá a sumar el cargo de [A-Z]{3}\\s150\\.00 a la cuenta de ${patient}\\.`)
+    const notReceivedHint = 'Si el trabajo ya está terminado, márcalo como Recibido en lugar de eliminarlo.'
+
+    const card = page.getByRole('heading', { name: lab, exact: true }).locator('xpath=ancestor::div[contains(@class, "rounded-xl")][1]')
+    const views = page.getByRole('group', { name: 'Vista' })
+    const view = (name: string) => views.getByRole('button', { name, exact: true })
+    const confirmDialog = page.getByRole('alertdialog')
+
+    await page.goto('/patients')
+    await page.getByRole('button', { name: /nuevo paciente/i }).click()
+    const patientDialog = page.getByRole('dialog')
+    await patientDialog.getByPlaceholder('Juan').fill('Cargo')
+    await patientDialog.getByPlaceholder('Pérez').fill('E2E')
+    await patientDialog.getByRole('button', { name: /crear paciente/i }).click()
+    await expect(patientDialog).not.toBeVisible()
+
+    await page.goto('/labworks')
+    await expect(view('Sin recibir')).toHaveAttribute('aria-pressed', 'true')
+    await page.getByRole('button', { name: /nuevo trabajo/i }).click()
+    const form = page.getByRole('dialog')
+    await form.getByPlaceholder('Buscar paciente por nombre...').fill('Cargo')
+    await form.getByText(patient, { exact: true }).click()
+    await form.locator('#lab').fill(lab)
+    await form.locator('#price').fill('150')
+    await form.getByRole('button', { name: /crear trabajo/i }).click()
+    await expect(form).not.toBeVisible()
+    await expect(card).toBeVisible()
+    await shootBothWidths(page, 'view-outstanding')
+
+    // Not received yet: the dialog states the charge and suggests receiving it.
+    await card.getByRole('button', { name: 'Eliminar', exact: true }).click()
+    await expect(confirmDialog).toContainText(removeCharge)
+    await expect(confirmDialog).toContainText(notReceivedHint)
+    await shootBothWidths(page, 'dialog-delete-not-received', { fullPage: false })
+    await confirmDialog.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(confirmDialog).not.toBeVisible()
+
+    await card.getByRole('combobox').selectOption('RECEIVED')
+    await expect(page.getByText('Trabajo recibido. Ahora está en Recibidos')).toBeVisible()
+    await expect(card).toHaveCount(0)
+
+    await view('Recibidos').click()
+    await expect(view('Recibidos')).toHaveAttribute('aria-pressed', 'true')
+    await expect(card).toBeVisible()
+    await shootBothWidths(page, 'view-received')
+
+    await view('Todos').click()
+    await expect(card).toBeVisible()
+    await shootBothWidths(page, 'view-all')
+
+    await view('Recibidos').click()
+    await card.getByRole('button', { name: 'Eliminar', exact: true }).click()
+    await expect(confirmDialog).toContainText(removeCharge)
+    await expect(confirmDialog).not.toContainText(notReceivedHint)
+    await shootBothWidths(page, 'dialog-delete-received', { fullPage: false })
+    await confirmDialog.getByRole('button', { name: 'Eliminar', exact: true }).click()
+    await expect(confirmDialog).not.toBeVisible()
+    await expect(card).toHaveCount(0)
+
+    await view('Eliminados').click()
+    await expect(card).toBeVisible()
+    await shootBothWidths(page, 'view-deleted')
+
+    await card.getByRole('button', { name: 'Restaurar', exact: true }).click()
+    await expect(confirmDialog).toContainText(addCharge)
+    await shootBothWidths(page, 'dialog-restore', { fullPage: false })
+    await confirmDialog.getByRole('button', { name: 'Restaurar', exact: true }).click()
+    await expect(confirmDialog).not.toBeVisible()
+    await expect(page.getByText('Trabajo de laboratorio restaurado')).toBeVisible()
+    await expect(card).toHaveCount(0)
+
+    await view('Recibidos').click()
+    await expect(card).toBeVisible()
+    await expect(card.getByRole('combobox')).toHaveValue('RECEIVED')
   })
 })

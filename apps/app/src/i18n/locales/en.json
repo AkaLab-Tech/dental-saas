@@ -806,15 +806,31 @@
     },
     "emptyState": {
       "filtered": "No lab works found with the applied filters",
-      "hint": "Start by creating your first lab work"
+      "hint": "Start by creating your first lab work",
+      "outstanding": "No lab works waiting to be received",
+      "received": "No received lab works",
+      "deleted": "No deleted lab works"
     },
     "createLabwork": "Create Lab Work",
     "statsCount": "{{total}} lab works",
     "pagination": "Showing {{shown}} of {{total}} lab works",
     "deleteLabwork": "Delete Lab Work",
     "deleteConfirmMessage": "Are you sure you want to delete the work for \"{{lab}}\"? This action can be undone.",
+    "deleteChargeWarning": "The {{amount}} charge will be removed from {{patient}}'s account.",
+    "deleteNotReceivedHint": "If the work is already finished, mark it as Received instead of deleting it.",
+    "restoreLabwork": "Restore Lab Work",
+    "restoreConfirmMessage": "The {{amount}} charge will be added back to {{patient}}'s account.",
+    "loadMore": "Load more",
+    "views": {
+      "label": "View",
+      "outstanding": "Not received",
+      "received": "Received",
+      "all": "All",
+      "deleted": "Deleted"
+    },
     "toast": {
       "restored": "Lab work restored",
+      "received": "Lab work received. It is now in Received",
       "updated": "Lab work updated successfully",
       "created": "Lab work created successfully",
       "deleted": "Lab work deleted"

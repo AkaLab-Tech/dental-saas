@@ -22,6 +22,8 @@ const mockUpdateLabwork = vi.fn()
 const mockDeleteLabwork = vi.fn()
 const mockRestoreLabwork = vi.fn()
 const mockSetFilters = vi.fn()
+const mockResetFilters = vi.fn()
+const mockLoadMore = vi.fn()
 const mockClearError = vi.fn()
 
 // Mutable state
@@ -41,7 +43,8 @@ const mockLabworksState = {
 }
 
 // Mock the store
-vi.mock('@/stores/labworks.store', () => ({
+vi.mock('@/stores/labworks.store', async () => ({
+  ...(await vi.importActual<typeof import('@/stores/labworks.store')>('@/stores/labworks.store')),
   useLabworksStore: () => ({
     labworks: mockLabworksState.labworks,
     stats: mockLabworksState.stats,
@@ -56,6 +59,8 @@ vi.mock('@/stores/labworks.store', () => ({
     deleteLabwork: mockDeleteLabwork,
     restoreLabwork: mockRestoreLabwork,
     setFilters: mockSetFilters,
+    resetFilters: mockResetFilters,
+    loadMore: mockLoadMore,
     clearError: mockClearError,
   }),
 }))
@@ -167,7 +172,6 @@ const mockLabwork1: Labwork = {
   doctorIds: [],
   doctors: [],
   isActive: true,
-  deletedAt: null,
   createdAt: '2024-01-01T00:00:00Z',
   updatedAt: '2024-01-01T00:00:00Z',
 }
@@ -189,7 +193,6 @@ const mockLabwork2: Labwork = {
   doctorIds: [],
   doctors: [],
   isActive: true,
-  deletedAt: null,
   createdAt: '2024-01-02T00:00:00Z',
   updatedAt: '2024-01-02T00:00:00Z',
 }
@@ -211,7 +214,6 @@ const mockInactiveLabwork: Labwork = {
   doctorIds: [],
   doctors: [],
   isActive: false,
-  deletedAt: null,
   createdAt: '2024-01-03T00:00:00Z',
   updatedAt: '2024-01-03T00:00:00Z',
 }
@@ -313,18 +315,16 @@ describe('LabworksPage', () => {
     it('should debounce search', async () => {
       renderLabworksPage()
 
-      mockFetchLabworks.mockClear()
-
       const searchInput = screen.getByPlaceholderText(/buscar por laboratorio o paciente/i)
       fireEvent.change(searchInput, { target: { value: 'Premium' } })
 
-      expect(mockFetchLabworks).not.toHaveBeenCalled()
+      expect(mockSetFilters).not.toHaveBeenCalled()
 
       await act(async () => {
         vi.advanceTimersByTime(300)
       })
 
-      expect(mockFetchLabworks).toHaveBeenCalledWith({ search: 'Premium' })
+      expect(mockSetFilters).toHaveBeenCalledWith({ search: 'Premium' })
     })
   })
 
@@ -358,15 +358,15 @@ describe('LabworksPage', () => {
 
       fireEvent.click(screen.getByRole('button', { name: /filtros/i }))
 
-      const receivedButton = screen.getByRole('button', { name: 'Recibido' })
-      fireEvent.click(receivedButton)
+      const inProgressButton = screen.getByRole('button', { name: 'En Progreso' })
+      fireEvent.click(inProgressButton)
 
       // toStrictEqual (not toHaveBeenCalledWith/toEqual): the latter treats
       // an `undefined`-valued key as equivalent to an absent key, which would
       // let a broken mutual-exclusion clause (that omits `overdue` entirely)
       // pass this assertion trivially.
       expect(mockSetFilters).toHaveBeenCalledTimes(1)
-      expect(mockSetFilters.mock.calls[0][0]).toStrictEqual({ status: 'RECEIVED', overdue: undefined })
+      expect(mockSetFilters.mock.calls[0][0]).toStrictEqual({ status: 'IN_PROGRESS', overdue: undefined })
     })
 
     // Mutual exclusion is bidirectional: picking a status clears `overdue`,
@@ -466,7 +466,7 @@ describe('LabworksPage', () => {
 
       fireEvent.click(screen.getByRole('button', { name: /filtros/i }))
 
-      const allButton = screen.getAllByRole('button', { name: /^todos$/i })[0]
+      const allButton = screen.getAllByRole('button', { name: /^todos$/i }).find((b) => !b.hasAttribute('aria-pressed'))!
       fireEvent.click(allButton)
 
       expect(mockSetFilters).toHaveBeenCalledWith({ isPaid: undefined })
@@ -612,12 +612,10 @@ describe('LabworksPage', () => {
 
     it('calls exportLabworks with the current filters and search query when clicked', async () => {
       vi.useRealTimers()
-      mockLabworksState.filters = { isPaid: true, status: undefined, overdue: undefined, from: '2024-01-01', to: undefined }
+      const filters = { isPaid: true, status: undefined, overdue: undefined, from: '2024-01-01', to: undefined, search: 'Premium' }
+      mockLabworksState.filters = filters
       mockExportLabworks.mockResolvedValue(undefined)
       renderLabworksPage()
-
-      const searchInput = screen.getByPlaceholderText(/buscar por laboratorio o paciente/i)
-      fireEvent.change(searchInput, { target: { value: 'Premium' } })
 
       const exportButton = screen.getByRole('button', { name: 'Exportar CSV' })
       await act(async () => {
@@ -625,14 +623,7 @@ describe('LabworksPage', () => {
         await new Promise((resolve) => setTimeout(resolve, 10))
       })
 
-      expect(mockExportLabworks).toHaveBeenCalledWith({
-        isPaid: true,
-        status: undefined,
-        overdue: undefined,
-        from: '2024-01-01',
-        to: undefined,
-        search: 'Premium',
-      })
+      expect(mockExportLabworks).toHaveBeenCalledWith(filters)
 
       vi.useFakeTimers()
     })
@@ -649,7 +640,7 @@ describe('LabworksPage', () => {
       })
 
       expect(mockExportLabworks).toHaveBeenCalledWith(
-        expect.objectContaining({ search: undefined })
+        expect.not.objectContaining({ search: expect.anything() })
       )
 
       vi.useFakeTimers()
@@ -774,6 +765,9 @@ describe('LabworksPage', () => {
       await act(async () => {
         fireEvent.click(restoreButton)
         await new Promise(resolve => setTimeout(resolve, 50))
+      })
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /confirmar/i }))
       })
 
       expect(mockRestoreLabwork).toHaveBeenCalledWith('3')

@@ -29,7 +29,6 @@ export interface Labwork {
     isActive: boolean
   }[]
   isActive: boolean
-  deletedAt: string | null
   createdAt: string
   updatedAt: string
   patient?: {
@@ -95,6 +94,7 @@ export interface LabworkListParams {
   from?: string
   to?: string
   includeInactive?: boolean
+  deleted?: boolean
 }
 
 interface LabworkListResponse {
@@ -142,6 +142,7 @@ export async function getLabworks(params?: LabworkListParams): Promise<LabworkLi
   if (params?.from) searchParams.set('from', params.from)
   if (params?.to) searchParams.set('to', params.to)
   if (params?.includeInactive) searchParams.set('includeInactive', 'true')
+  if (params?.deleted) searchParams.set('deleted', 'true')
 
   const query = searchParams.toString()
   const url = query ? `/labworks?${query}` : '/labworks'
@@ -208,6 +209,7 @@ export async function exportLabworks(params?: LabworkListParams): Promise<void> 
   if (params?.overdue !== undefined) searchParams.set('overdue', String(params.overdue))
   if (params?.from) searchParams.set('from', params.from)
   if (params?.to) searchParams.set('to', params.to)
+  if (params?.deleted) searchParams.set('deleted', 'true')
 
   const query = searchParams.toString()
   const url = query ? `/labworks/export?${query}` : '/labworks/export'
@@ -217,7 +219,7 @@ export async function exportLabworks(params?: LabworkListParams): Promise<void> 
 
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
-  link.download = `labworks-${new Date().toISOString().split('T')[0]}.csv`
+  link.download = `labworks-${params?.deleted ? 'deleted-' : ''}${new Date().toISOString().split('T')[0]}.csv`
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -287,6 +289,18 @@ export function isPaidManagedByPayments(labwork: {
 }): boolean {
   if (!labwork.patientId) return false
   return Boolean(labwork.priceIncludedInAppointment) || Number(labwork.price ?? 0) > 0
+}
+
+/**
+ * Whether this work, while active, is a charge on a patient's account. The rule
+ * comes from `getBillableItems` in apps/api/src/services/payment.service.ts.
+ */
+export function labworkChargesPatient(labwork: {
+  patientId: string | null
+  priceIncludedInAppointment: boolean
+  price: number | string
+}): boolean {
+  return Boolean(labwork.patientId) && !labwork.priceIncludedInAppointment && Number(labwork.price) > 0
 }
 
 /**

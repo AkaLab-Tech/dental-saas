@@ -66,7 +66,6 @@ function makeLabwork(overrides: Partial<Labwork> = {}): Labwork {
     doctorIds: [],
     doctors: [],
     isActive: true,
-    deletedAt: null,
     createdAt: '2026-03-01T00:00:00.000Z',
     updatedAt: '2026-03-01T00:00:00.000Z',
     patient: null,
