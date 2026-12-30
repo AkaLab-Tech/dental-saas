@@ -13,7 +13,42 @@ import {
   deleteLabwork as apiDeleteLabwork,
   restoreLabwork as apiRestoreLabwork,
   getLabworkStats,
+  isLabworkOverdue,
 } from '../lib/labwork-api'
+
+export type LabworkView = 'outstanding' | 'received' | 'all' | 'deleted'
+
+export const LABWORK_VIEW_FILTERS: Record<LabworkView, Pick<LabworkListParams, 'isDelivered' | 'deleted'>> = {
+  outstanding: { isDelivered: false, deleted: undefined },
+  received: { isDelivered: true, deleted: undefined },
+  all: { isDelivered: undefined, deleted: undefined },
+  deleted: { isDelivered: undefined, deleted: true },
+}
+
+export function getLabworkView(filters: LabworkListParams): LabworkView {
+  if (filters.deleted) return 'deleted'
+  if (filters.isDelivered === undefined) return 'all'
+  return filters.isDelivered ? 'received' : 'outstanding'
+}
+
+function matchesFilters(labwork: Labwork, filters: LabworkListParams): boolean {
+  if (labwork.isActive === Boolean(filters.deleted)) return false
+  if (filters.isDelivered !== undefined && labwork.isDelivered !== filters.isDelivered) return false
+  if (filters.status !== undefined && ![filters.status].flat().includes(labwork.status)) return false
+  return !filters.overdue || isLabworkOverdue(labwork)
+}
+
+/** Replace a saved row, or drop it when it no longer belongs to the current view. */
+function placeRow(state: { labworks: Labwork[]; total: number; filters: LabworkListParams }, saved: Labwork) {
+  if (matchesFilters(saved, state.filters)) {
+    return { labworks: state.labworks.map((l) => (l.id === saved.id ? saved : l)) }
+  }
+  const labworks = state.labworks.filter((l) => l.id !== saved.id)
+  return { labworks, total: state.total - (state.labworks.length - labworks.length) }
+}
+
+// Only the response to the latest list request is applied.
+let latestRequest = 0
 
 interface LabworksState {
   // Data
@@ -30,12 +65,14 @@ interface LabworksState {
 
   // Actions
   fetchLabworks: (params?: LabworkListParams) => Promise<void>
+  loadMore: () => Promise<void>
   fetchStats: (params?: { from?: string; to?: string }) => Promise<void>
   createLabwork: (data: CreateLabworkData) => Promise<Labwork>
   updateLabwork: (id: string, data: UpdateLabworkData) => Promise<Labwork>
   deleteLabwork: (id: string) => Promise<void>
   restoreLabwork: (id: string) => Promise<void>
   setFilters: (filters: Partial<LabworkListParams>) => void
+  resetFilters: () => void
   clearError: () => void
 }
 
@@ -46,19 +83,47 @@ export const useLabworksStore = create<LabworksState>((set, get) => ({
   total: 0,
   loading: false,
   error: null,
-  filters: {},
+  filters: { ...LABWORK_VIEW_FILTERS.outstanding },
 
   fetchLabworks: async (params?: LabworkListParams) => {
+    const request = ++latestRequest
     set({ loading: true, error: null })
     try {
       const mergedParams = { ...get().filters, ...params }
       const response = await getLabworks(mergedParams)
+      if (request !== latestRequest) return
       set({
         labworks: response.data,
         total: response.pagination.total,
         loading: false,
       })
     } catch (error) {
+      if (request !== latestRequest) return
+      set({
+        error: error instanceof Error ? error.message : 'Error al cargar trabajos de laboratorio',
+        loading: false,
+      })
+    }
+  },
+
+  loadMore: async () => {
+    const { loading, labworks, filters } = get()
+    if (loading) return
+    const request = ++latestRequest
+    set({ loading: true, error: null })
+    try {
+      const response = await getLabworks({ ...filters, offset: labworks.length })
+      if (request !== latestRequest) return
+      set((state) => {
+        const known = new Set(state.labworks.map((l) => l.id))
+        return {
+          labworks: [...state.labworks, ...response.data.filter((l) => !known.has(l.id))],
+          total: response.pagination.total,
+          loading: false,
+        }
+      })
+    } catch (error) {
+      if (request !== latestRequest) return
       set({
         error: error instanceof Error ? error.message : 'Error al cargar trabajos de laboratorio',
         loading: false,
@@ -81,8 +146,10 @@ export const useLabworksStore = create<LabworksState>((set, get) => ({
       const response = await apiCreateLabwork(data)
       const newLabwork = response.data
       set((state) => ({
-        labworks: [newLabwork, ...state.labworks],
-        total: state.total + 1,
+        ...(matchesFilters(newLabwork, state.filters) && {
+          labworks: [newLabwork, ...state.labworks],
+          total: state.total + 1,
+        }),
         loading: false,
       }))
       // Refresh stats
@@ -102,10 +169,7 @@ export const useLabworksStore = create<LabworksState>((set, get) => ({
     try {
       const response = await apiUpdateLabwork(id, data)
       const updatedLabwork = response.data
-      set((state) => ({
-        labworks: state.labworks.map((l) => (l.id === id ? updatedLabwork : l)),
-        loading: false,
-      }))
+      set((state) => ({ ...placeRow(state, updatedLabwork), loading: false }))
       // Refresh stats if payment or lifecycle status changed
       if (data.isPaid !== undefined || data.isDelivered !== undefined || data.status !== undefined) {
         get().fetchStats()
@@ -143,10 +207,7 @@ export const useLabworksStore = create<LabworksState>((set, get) => ({
     set({ loading: true, error: null })
     try {
       const response = await apiRestoreLabwork(id)
-      set((state) => ({
-        labworks: state.labworks.map((l) => (l.id === id ? response.data : l)),
-        loading: false,
-      }))
+      set((state) => ({ ...placeRow(state, response.data), loading: false }))
       get().fetchStats()
     } catch (error) {
       set({
@@ -158,10 +219,15 @@ export const useLabworksStore = create<LabworksState>((set, get) => ({
   },
 
   setFilters: (filters: Partial<LabworkListParams>) => {
-    set((state) => ({
-      filters: { ...state.filters, ...filters },
-    }))
+    set((state) => {
+      const next = { ...state.filters, ...filters }
+      // Rows of one view must not linger under another while it loads.
+      const viewChanged = getLabworkView(next) !== getLabworkView(state.filters)
+      return { filters: next, ...(viewChanged && { labworks: [], total: 0 }) }
+    })
   },
+
+  resetFilters: () => set({ filters: { ...LABWORK_VIEW_FILTERS.outstanding }, labworks: [], total: 0 }),
 
   clearError: () => set({ error: null }),
 }))

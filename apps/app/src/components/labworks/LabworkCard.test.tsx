@@ -57,7 +57,6 @@ function makeLabwork(overrides: Partial<Labwork> = {}): Labwork {
     doctorIds: [],
     doctors: [],
     isActive: true,
-    deletedAt: null,
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
     patient: null,
@@ -315,7 +314,7 @@ describe('LabworkCard — lifecycle status select (#243-B)', () => {
   })
 
   it('renders the select pre-set to the labwork\'s current status', () => {
-    renderCard(makeLabwork({ status: 'SENT', deletedAt: null }))
+    renderCard(makeLabwork({ status: 'SENT' }))
 
     expect(screen.getByRole('combobox')).toHaveValue('SENT')
   })
@@ -334,21 +333,21 @@ describe('LabworkCard — lifecycle status select (#243-B)', () => {
 
   it('disables the select for a deleted (soft-deleted) record even when the user can update labworks', () => {
     canMock.mockReturnValue(true)
-    renderCard(makeLabwork({ deletedAt: '2026-02-01T00:00:00Z' }))
+    renderCard(makeLabwork({ isActive: false }))
 
     expect(screen.getByRole('combobox')).toBeDisabled()
   })
 
   it('disables the select for a user without LABWORKS_UPDATE even on a non-deleted record', () => {
     canMock.mockImplementation((perm: unknown) => perm !== Permission.LABWORKS_UPDATE)
-    renderCard(makeLabwork({ deletedAt: null }))
+    renderCard(makeLabwork({}))
 
     expect(screen.getByRole('combobox')).toBeDisabled()
   })
 
   it('enables the select for a non-deleted record when the user has LABWORKS_UPDATE', () => {
     canMock.mockReturnValue(true)
-    renderCard(makeLabwork({ deletedAt: null }))
+    renderCard(makeLabwork({}))
 
     expect(screen.getByRole('combobox')).not.toBeDisabled()
   })
@@ -456,7 +455,7 @@ describe('LabworkCard — paid control owned by payments (#470)', () => {
     })
 
     it('is disabled for a soft-deleted labwork even when the user can update', () => {
-      renderUnlinked({ deletedAt: '2026-02-01T00:00:00Z' })
+      renderUnlinked({ isActive: false })
 
       expect(screen.getByRole('button', { name: 'Pendiente' })).toBeDisabled()
     })
@@ -466,5 +465,41 @@ describe('LabworkCard — paid control owned by payments (#470)', () => {
 
       expect(screen.getByRole('button', { name: 'Pendiente' })).toBeEnabled()
     })
+  })
+})
+
+// Task #813: deletion is `isActive: false`; the API returns no `deletedAt`.
+describe('LabworkCard — deleted work', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    canMock.mockReturnValue(true)
+  })
+
+  function renderWithRestore(labwork: Labwork) {
+    const onRestore = vi.fn()
+    render(
+      <MemoryRouter>
+        <LabworkCard labwork={labwork} onEdit={vi.fn()} onDelete={vi.fn()} onRestore={onRestore} />
+      </MemoryRouter>
+    )
+    return onRestore
+  }
+
+  it('offers Restore, and not Edit or Delete, for an inactive work', () => {
+    const labwork = makeLabwork({ isActive: false })
+    const onRestore = renderWithRestore(labwork)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurar' }))
+
+    expect(onRestore).toHaveBeenCalledWith(labwork)
+    expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument()
+  })
+
+  it('does not offer Restore for an active work', () => {
+    renderWithRestore(makeLabwork({ isActive: true }))
+
+    expect(screen.queryByRole('button', { name: 'Restaurar' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Editar' })).toBeInTheDocument()
   })
 })

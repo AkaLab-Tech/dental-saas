@@ -12,6 +12,7 @@ import {
   getLabworkStatusBadge,
   isLabworkOverdue,
   isPaidManagedByPayments,
+  labworkChargesPatient,
   type Labwork,
   type LabworkStats,
 } from './labwork-api'
@@ -49,7 +50,6 @@ const mockLabwork: Labwork = {
   doctorIds: ['doctor-1'],
   doctors: [],
   isActive: true,
-  deletedAt: null,
   createdAt: '2024-01-01T00:00:00Z',
   updatedAt: '2024-01-15T00:00:00Z',
   patient: {
@@ -532,6 +532,78 @@ describe('labwork-api', () => {
 
       await expect(exportLabworks()).rejects.toThrow('Network error')
       expect(mockLink.click).not.toHaveBeenCalled()
+    })
+  })
+
+  // Task #813: the deleted view's query parameter and export file name.
+  describe('deleted view', () => {
+    let link: { href: string; download: string; click: ReturnType<typeof vi.fn> }
+
+    beforeEach(() => {
+      link = { href: '', download: '', click: vi.fn() }
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-03-15T12:00:00Z'))
+      vi.spyOn(document, 'createElement').mockReturnValue(link as unknown as HTMLElement)
+      vi.spyOn(document.body, 'appendChild').mockImplementation(() => link as unknown as Node)
+      vi.spyOn(document.body, 'removeChild').mockImplementation(() => link as unknown as Node)
+      vi.mocked(apiClient.get).mockResolvedValue({ data: new Blob(['Fecha']) })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    it('sends deleted=true on the list request', async () => {
+      await getLabworks({ deleted: true })
+
+      expect(apiClient.get).toHaveBeenCalledWith('/labworks?deleted=true')
+    })
+
+    it.each([false, undefined])('omits the list parameter when deleted is %s', async (deleted) => {
+      await getLabworks({ deleted })
+
+      expect(apiClient.get).toHaveBeenCalledWith('/labworks')
+    })
+
+    it('sends deleted=true on export and names the file as deleted', async () => {
+      await exportLabworks({ deleted: true })
+
+      expect(apiClient.get).toHaveBeenCalledWith('/labworks/export?deleted=true', { responseType: 'blob' })
+      expect(link.download).toBe('labworks-deleted-2026-03-15.csv')
+    })
+
+    it('keeps the plain file name for other views', async () => {
+      await exportLabworks({ isDelivered: true })
+
+      expect(apiClient.get).toHaveBeenCalledWith('/labworks/export?isDelivered=true', { responseType: 'blob' })
+      expect(link.download).toBe('labworks-2026-03-15.csv')
+    })
+  })
+
+  describe('labworkChargesPatient (task #813)', () => {
+    const charging = { patientId: 'patient-1', priceIncludedInAppointment: false, price: 100 }
+
+    it('is true for a priced work of a patient, not included in an appointment', () => {
+      expect(labworkChargesPatient(charging)).toBe(true)
+    })
+
+    it.each([
+      ['there is no patient', { patientId: null }],
+      ['the price is zero', { price: 0 }],
+      ['the price is included in an appointment', { priceIncludedInAppointment: true }],
+    ])('is false when %s', (_case, change) => {
+      expect(labworkChargesPatient({ ...charging, ...change })).toBe(false)
+    })
+
+    // The API serialises Prisma decimals as strings.
+    it.each([
+      ['17000', true],
+      ['0.50', true],
+      ['0', false],
+      ['0.00', false],
+    ])('reads the string price "%s" as a number', (price, expected) => {
+      expect(labworkChargesPatient({ ...charging, price })).toBe(expected)
     })
   })
 

@@ -806,15 +806,31 @@
     },
     "emptyState": {
       "filtered": "No se encontraron trabajos con los filtros aplicados",
-      "hint": "Comienza creando tu primer trabajo de laboratorio"
+      "hint": "Comienza creando tu primer trabajo de laboratorio",
+      "outstanding": "No hay trabajos sin recibir",
+      "received": "No hay trabajos recibidos",
+      "deleted": "No hay trabajos eliminados"
     },
     "createLabwork": "Crear Trabajo",
     "statsCount": "{{total}} trabajos",
     "pagination": "Mostrando {{shown}} de {{total}} trabajos",
     "deleteLabwork": "Eliminar Trabajo de Laboratorio",
     "deleteConfirmMessage": "¿Estás seguro de que deseas eliminar el trabajo de \"{{lab}}\"? Esta acción puede deshacerse.",
+    "deleteChargeWarning": "Se quitará el cargo de {{amount}} de la cuenta de {{patient}}.",
+    "deleteNotReceivedHint": "Si el trabajo ya está terminado, márcalo como Recibido en lugar de eliminarlo.",
+    "restoreLabwork": "Restaurar Trabajo de Laboratorio",
+    "restoreConfirmMessage": "Se volverá a sumar el cargo de {{amount}} a la cuenta de {{patient}}.",
+    "loadMore": "Ver más",
+    "views": {
+      "label": "Vista",
+      "outstanding": "Sin recibir",
+      "received": "Recibidos",
+      "all": "Todos",
+      "deleted": "Eliminados"
+    },
     "toast": {
       "restored": "Trabajo de laboratorio restaurado",
+      "received": "Trabajo recibido. Ahora está en Recibidos",
       "updated": "Trabajo de laboratorio actualizado exitosamente",
       "created": "Trabajo de laboratorio creado exitosamente",
       "deleted": "Trabajo de laboratorio eliminado"

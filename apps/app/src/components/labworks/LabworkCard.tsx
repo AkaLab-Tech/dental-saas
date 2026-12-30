@@ -55,7 +55,7 @@ export function LabworkCard({
   const [imageRefreshKey, setImageRefreshKey] = useState(0)
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false)
   const statusBadge = getLabworkStatusBadge(labwork)
-  const isDeleted = !!labwork.deletedAt
+  const isDeleted = !labwork.isActive
   const doctorNames = formatLabworkDoctors(labwork)
 
   const handleDownloadPdf = async () => {

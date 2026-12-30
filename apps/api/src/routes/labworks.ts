@@ -105,7 +105,7 @@ function parseStatusParam(raw: unknown): LabworkStatus | LabworkStatus[] | null 
 labworksRouter.get('/', requireMinRole('STAFF'), async (req, res, next) => {
   try {
     const tenantId = req.user!.tenantId!
-    const { limit, offset, patientId, isPaid, isDelivered, status, overdue, from, to, includeInactive, search } = req.query
+    const { limit, offset, patientId, isPaid, isDelivered, status, overdue, from, to, includeInactive, deleted, search } = req.query
 
     const parsedStatus = parseStatusParam(status)
     if (parsedStatus === null) {
@@ -124,6 +124,7 @@ labworksRouter.get('/', requireMinRole('STAFF'), async (req, res, next) => {
       from: from ? new Date(String(from)) : undefined,
       to: to ? new Date(String(to)) : undefined,
       includeInactive: includeInactive === 'true',
+      deleted: deleted === 'true',
       search: search ? String(search) : undefined,
     })
 
@@ -185,7 +186,7 @@ labworksRouter.get('/labs', requireMinRole('STAFF'), async (req, res, next) => {
 labworksRouter.get('/export', requirePermission(Permission.DATA_EXPORT), async (req, res, next) => {
   try {
     const tenantId = req.user!.tenantId!
-    const { patientId, isPaid, isDelivered, status, overdue, from, to, search } = req.query
+    const { patientId, isPaid, isDelivered, status, overdue, from, to, deleted, search } = req.query
 
     const parsedStatus = parseStatusParam(status)
     if (parsedStatus === null) {
@@ -201,6 +202,7 @@ labworksRouter.get('/export', requirePermission(Permission.DATA_EXPORT), async (
       overdue: overdue !== undefined ? overdue === 'true' : undefined,
       from: from ? new Date(String(from)) : undefined,
       to: to ? new Date(String(to)) : undefined,
+      deleted: deleted === 'true',
       search: search ? String(search) : undefined,
     })
 

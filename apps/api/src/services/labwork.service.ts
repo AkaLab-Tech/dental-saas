@@ -133,6 +133,7 @@ export interface ListLabworksOptions {
   limit?: number
   offset?: number
   includeInactive?: boolean
+  deleted?: boolean
   patientId?: string
   isPaid?: boolean
   isDelivered?: boolean
@@ -479,7 +480,9 @@ function buildLabworksWhere(
 
   return {
     tenantId,
-    ...(options?.includeInactive ? {} : { isActive: true }),
+    ...(options?.deleted
+      ? { isActive: false }
+      : !options?.includeInactive && { isActive: true }),
     ...(options?.patientId && { patientId: options.patientId }),
     ...(options?.isPaid !== undefined && { isPaid: options.isPaid }),
     ...(options?.isDelivered !== undefined
@@ -515,7 +518,8 @@ export async function listLabworks(
         ...LABWORK_SELECT,
         patient: { select: PATIENT_INCLUDE },
       },
-      orderBy: { date: 'desc' },
+      // Offset pages need a total order; dates tie.
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take: options?.limit || 50,
       skip: options?.offset || 0,
     }),
@@ -576,7 +580,7 @@ export async function exportLabworksCsv(
       ...LABWORK_SELECT,
       patient: { select: PATIENT_INCLUDE },
     },
-    orderBy: { date: 'desc' },
+    orderBy: [{ date: 'desc' }, { id: 'desc' }],
   })
 
   const withDoctors = await attachDoctors(tenantId, labworks.map(transformLabwork))
